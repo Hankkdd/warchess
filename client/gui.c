@@ -278,7 +278,7 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
 
 #define CAM_PITCH 40.0f
 #define CAM_YAW0 30.0f /* 預設斜 30°，看起來比較立體 */
-#define CAM_FOVY 9.8f /* 正交相機看到的高度（世界單位），越小棋盤越大 */
+#define CAM_FOVY 11.8f /* 正交相機看到的高度（世界單位），越小棋盤越大 */
 #define UNIT_SCALE 1.25f
 
 static Camera3D cam;

@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")/.."
 
-RUN=build/deploy
+RUN=run/deploy  # 不放在 build/：make clean 會把 pid 檔一起刪掉
 PIDF=$RUN/server.pid
 BIND=${WEB_BIND:-$(tailscale ip -4 2>/dev/null | head -1)}
 GAME_PORT=9527

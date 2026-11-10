@@ -4,6 +4,7 @@
  *   -n 名字     暱稱（英數字，預設 Player）
  *   -c          進大廳就自動開房
  *   -A          進大廳就自動開一間對電腦的房
+ *   -F 陣營     進房就選這個陣營（KINGDOM、DWARF、GREENSKIN、PLAGUE）
  *   -j 房號     進大廳就自動加入這間房
  *   -r          對手進房就自動按準備
  *   -b          bot 自動下（隱含 -r）
@@ -37,6 +38,7 @@ static void usage(const char *prog)
 int main(int argc, char *argv[])
 {
     App app = {0};
+    app.auto_faction = -1;
     app.bot_delay_ms = 300;
     app.bot_seed = (unsigned)time(NULL) ^ (unsigned)getpid();
     const char *name = "Player";
@@ -45,7 +47,7 @@ int main(int argc, char *argv[])
     int text = 0;
 
     int opt;
-    while ((opt = getopt(argc, argv, "n:cAj:rbd:xts:f:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:cAj:rbd:xts:f:F:")) != -1) {
         switch (opt) {
         case 'n': name = optarg; break;
         case 'c': app.auto_create = 1; break;
@@ -58,6 +60,12 @@ int main(int argc, char *argv[])
         case 't': text = 1; break;
         case 's': shot_path = optarg; break;
         case 'f': font_path = optarg; break;
+        case 'F':
+            if ((app.auto_faction = faction_from_name(optarg)) < 0) {
+                fprintf(stderr, "沒有這個陣營：%s\n", optarg);
+                return 2;
+            }
+            break;
         default: usage(argv[0]); return 2;
         }
     }

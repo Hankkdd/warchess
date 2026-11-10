@@ -17,6 +17,8 @@ typedef struct {
     int auto_ai;      /* 進大廳就開一間對電腦的房 */
     int auto_join;    /* 進大廳就加入這間房（> 0 才有效） */
     int auto_ready;   /* 對手進房就按準備 */
+    int auto_faction; /* 進房就選這個陣營；-1 表示不自動選 */
+    int picked;       /* 已經自動選過陣營 */
     int bot;          /* 輪到自己時由 bot 自動下 */
     int bot_delay_ms; /* bot 每步之間至少隔多久，方便看清楚 */
     int quit_on_over; /* 對局結束就結束程式 */

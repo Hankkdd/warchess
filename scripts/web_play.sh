@@ -14,7 +14,7 @@ DISP=:98
 VNC_PORT=5998
 WEB_PORT=6082
 GAME_PORT=9527
-RUN=build/web_play
+RUN=run/web_play
 BIND=${WEB_BIND:-$(tailscale ip -4 2>/dev/null | head -1)}
 
 start_bg() { # 名稱 指令...

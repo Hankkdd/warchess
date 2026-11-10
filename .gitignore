@@ -7,3 +7,4 @@ third_party/
 web/warchess.js
 web/warchess.wasm
 web/warchess.data
+run/

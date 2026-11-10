@@ -135,8 +135,15 @@ void app_pump(App *a)
             a->did_auto_room = 1;
         }
     }
-    if (s->phase == PH_ROOM && a->auto_ready && s->opponent[0] && !s->ready_sent)
-        session_ready(s);
+    if (s->phase == PH_ROOM && a->auto_faction >= 0 && !a->picked) {
+        session_pick_faction(s, (Faction)a->auto_faction); /* 要在準備之前選 */
+        a->picked = 1;
+    } else if (s->phase == PH_ROOM && a->auto_ready && s->opponent[0] && !s->ready_sent &&
+               (a->auto_faction < 0 || s->faction[s->seat] == (Faction)a->auto_faction)) {
+        session_ready(s); /* 等 server 確認陣營之後才按準備 */
+    }
+    if (s->phase != PH_ROOM)
+        a->picked = 0;
     if (a->bot)
         run_bot(a);
     if (a->quit_on_over && (s->phase == PH_OVER || s->phase == PH_CLOSED))

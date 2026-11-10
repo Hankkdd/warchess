@@ -100,7 +100,7 @@ make -C third_party/raylib-src/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STAT
 scripts/deploy_web.sh start
 ```
 
-server 只聽 Tailscale 的位址。改完程式用 `scripts/deploy_web.sh restart` 重新編譯、重啟，瀏覽器重新整理就是新版本；`stop` 停掉、`status` 看狀態，log 在 `build/deploy/server.log`。
+server 只聽 Tailscale 的位址。改完程式用 `scripts/deploy_web.sh restart` 重新編譯、重啟，瀏覽器重新整理就是新版本；`stop` 停掉、`status` 看狀態，log 在 `run/deploy/server.log`。
 
 ### 編網頁版
 
