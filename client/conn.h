@@ -7,8 +7,6 @@
 #ifndef CONN_H
 #define CONN_H
 
-#include <pthread.h>
-
 #include "protocol.h"
 
 typedef struct LineNode {
@@ -16,6 +14,19 @@ typedef struct LineNode {
     char line[PROTO_MAX_LINE];
 } LineNode;
 
+#ifdef __EMSCRIPTEN__
+/* 網頁版（conn_web.c）：用瀏覽器的 WebSocket，收訊息是事件回呼，不需要 thread */
+typedef struct {
+    int ws;      /* EMSCRIPTEN_WEBSOCKET_T */
+    int open;
+    LineBuf lb;
+    char *pending; /* 連線建立前要送的訊息先存起來 */
+    size_t pending_len;
+    LineNode *head, *tail;
+    int closed;
+} Conn;
+#else
+#include <pthread.h>
 typedef struct {
     int fd;
     pthread_t thread;
@@ -23,6 +34,7 @@ typedef struct {
     LineNode *head, *tail;
     int closed; /* server 關閉連線或出錯 */
 } Conn;
+#endif
 
 /* 連線並啟動網路 thread；失敗回傳 -1 */
 int conn_open(Conn *c, const char *host, int port);
@@ -30,6 +42,8 @@ int conn_open(Conn *c, const char *host, int port);
 int conn_send(Conn *c, const char *line, int len);
 /* 取一行：1 取到、0 佇列是空的、-1 連線已關閉且佇列清空 */
 int conn_poll(Conn *c, char *out);
+/* 讓連線馬上斷掉（之後 conn_poll 會回傳 -1），用在送不出去的時候 */
+void conn_abort(Conn *c);
 void conn_close(Conn *c);
 
 #endif

@@ -117,6 +117,12 @@ int conn_poll(Conn *c, char *out)
     return 1;
 }
 
+void conn_abort(Conn *c)
+{
+    if (c->fd >= 0)
+        shutdown(c->fd, SHUT_RDWR); /* 網路 thread 的 recv 會回來，之後 conn_poll 回傳 -1 */
+}
+
 void conn_close(Conn *c)
 {
     if (c->fd < 0)

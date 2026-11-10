@@ -7,4 +7,9 @@
  * font_path 是含中文的 .ttf；NULL 就自動找。回傳程式結束碼。 */
 int gui_run(App *a, const char *shot_path, const char *font_path);
 
+/* 拆開的版本（網頁版用）：初始化失敗回傳 -1；gui_frame 回傳 0 表示該結束了 */
+int gui_init(const char *shot_path, const char *font_path);
+int gui_frame(App *a);
+void gui_close(void);
+
 #endif

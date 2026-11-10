@@ -840,98 +840,118 @@ static void over_ui(Session *s)
         session_leave(s);
 }
 
-int gui_run(App *a, const char *shot_path, const char *font_path)
+/* ---- 主迴圈：拆成初始化、每一幀、收尾，網頁版由瀏覽器每一幀呼叫 gui_frame ---- */
+
+static const char *g_shot_path;
+static int frames_playing, frames_total, frames_reconnecting;
+static int shot_done, shot_wait = -1; /* 條件成立後再等幾幀才拍，讓新出現的字先載入 */
+
+int gui_init(const char *shot_path, const char *font_path)
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     SetTraceLogLevel(LOG_WARNING);
+#ifndef PLATFORM_WEB
     /* raylib 5.5 在開不了視窗時不會停下來，會在 OpenGL 初始化時當掉，所以先自己檢查 */
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
         fprintf(stderr, "開不了視窗：這台機器沒有可用的螢幕（沒有 DISPLAY）。可以改用文字版 ./bin/client\n");
-        return 1;
+        return -1;
     }
+#endif
     InitWindow(WIN_W, WIN_H, "warchess");
     if (!IsWindowReady()) {
-        /* 例如在沒有螢幕的機器上（沒有 DISPLAY）執行 */
         fprintf(stderr, "開不了視窗：這台機器沒有可用的螢幕。可以改用文字版 ./bin/client\n");
-        return 1;
+        return -1;
     }
-    SetTargetFPS(60);
+#ifndef PLATFORM_WEB
+    SetTargetFPS(60); /* 網頁版的節奏由瀏覽器決定 */
+#endif
     load_fonts(font_path);
     /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
     note_glyphs("戰棋第回合比分輪到你對手行動中局結束房間席位藍紅突擊狙血射程已動陣亡啟剩點開始移射命沒結束，：（）");
     reload_font();
+    g_shot_path = shot_path;
+    return 0;
+}
 
+int gui_frame(App *a)
+{
     Session *s = &a->s;
-    int frames_playing = 0, frames_total = 0, frames_reconnecting = 0;
-    int shot_done = 0;
-    int shot_wait = -1; /* 條件成立後再等幾幀才拍，讓新出現的字先載入 */
+    app_pump(a);
+    frames_total++;
+    if (s->phase == PH_PLAYING)
+        frames_playing++;
+    if (s->phase == PH_RECONNECTING)
+        frames_reconnecting++;
 
-    while (!WindowShouldClose() && !a->quit) {
-        app_pump(a);
-        frames_total++;
-        if (s->phase == PH_PLAYING)
-            frames_playing++;
-        if (s->phase == PH_RECONNECTING)
-            frames_reconnecting++;
-
-        BeginDrawing();
-        ClearBackground(BG);
-        draw_top_bar(s);
-        int flash = s->last_shot_target >= 0 && (int)(GetTime() * 6) % 2 == 0;
-        switch (s->phase) {
-        case PH_HELLO:
-        case PH_CLOSED:
-            text(s->phase == PH_HELLO ? "連線中…" : "連線中斷", BOARD_X + 40, BOARD_Y + 60, 30, TEXT);
-            break;
-        case PH_LOBBY:
-            lobby_ui(s);
-            break;
-        case PH_ROOM:
-            room_ui(s);
-            break;
-        case PH_PLAYING:
-            draw_board(s, flash);
-            play_input(s);
-            break;
-        case PH_OVER:
-            draw_board(s, 0);
-            over_ui(s);
-            break;
-        case PH_RECONNECTING: {
-            draw_board(s, 0);
-            float cx = BOARD_X + VIEW_W / 2.0f;
-            DrawRectangle(BOARD_X, BOARD_Y + VIEW_H / 2 - 50, VIEW_W, 100, (Color){0, 0, 0, 170});
-            const char *msg = "連線中斷，重新連線中…";
-            text(msg, cx - text_w(msg, 34) / 2, BOARD_Y + VIEW_H / 2.0f - 20, 34, TEXT);
-            break;
-        }
-        }
-        draw_panel(s);
-        EndDrawing();
-        reload_font();
-
-        /* 測試用截圖：開戰一段時間後或對局結束時，存檔就結束 */
-        /* 一直沒開戰（例如只想拍大廳或房間）就在 4 秒時拍 */
-        if (shot_path && !shot_done &&
-            (frames_playing >= 150 || s->phase == PH_OVER || frames_reconnecting >= 60 ||
-             (frames_playing == 0 && frames_total >= 240)) &&
-            shot_wait < 0)
-            shot_wait = 10;
-        if (shot_wait > 0)
-            shot_wait--;
-        if (shot_path && !shot_done && shot_wait == 0) {
-            Image img = LoadImageFromScreen();
-            ExportImage(img, shot_path);
-            UnloadImage(img);
-            shot_done = 1;
-            a->quit = 1;
-        }
+    BeginDrawing();
+    ClearBackground(BG);
+    draw_top_bar(s);
+    int flash = s->last_shot_target >= 0 && (int)(GetTime() * 6) % 2 == 0;
+    switch (s->phase) {
+    case PH_HELLO:
+    case PH_CLOSED:
+        text(s->phase == PH_HELLO ? "連線中…" : "連線中斷", BOARD_X + 40, BOARD_Y + 60, 30, TEXT);
+        break;
+    case PH_LOBBY:
+        lobby_ui(s);
+        break;
+    case PH_ROOM:
+        room_ui(s);
+        break;
+    case PH_PLAYING:
+        draw_board(s, flash);
+        play_input(s);
+        break;
+    case PH_OVER:
+        draw_board(s, 0);
+        over_ui(s);
+        break;
+    case PH_RECONNECTING: {
+        draw_board(s, 0);
+        float cx = BOARD_X + VIEW_W / 2.0f;
+        DrawRectangle(BOARD_X, BOARD_Y + VIEW_H / 2 - 50, VIEW_W, 100, (Color){0, 0, 0, 170});
+        const char *msg = "連線中斷，重新連線中…";
+        text(msg, cx - text_w(msg, 34) / 2, BOARD_Y + VIEW_H / 2.0f - 20, 34, TEXT);
+        break;
     }
+    }
+    draw_panel(s);
+    EndDrawing();
+    reload_font();
 
+    /* 測試用截圖：開戰一段時間後、對局結束、重連中 1 秒後；一直沒開戰就在 4 秒時拍 */
+    if (g_shot_path && !shot_done &&
+        (frames_playing >= 150 || s->phase == PH_OVER || frames_reconnecting >= 60 ||
+         (frames_playing == 0 && frames_total >= 240)) &&
+        shot_wait < 0)
+        shot_wait = 10;
+    if (shot_wait > 0)
+        shot_wait--;
+    if (g_shot_path && !shot_done && shot_wait == 0) {
+        Image img = LoadImageFromScreen();
+        ExportImage(img, g_shot_path);
+        UnloadImage(img);
+        shot_done = 1;
+        a->quit = 1;
+    }
+    return !WindowShouldClose() && !a->quit;
+}
+
+void gui_close(void)
+{
     if (cjk_ok)
         UnloadFont(cjk);
     if (latin_ok)
         UnloadFont(latin);
     CloseWindow();
-    return s->phase == PH_CLOSED ? 1 : 0;
+}
+
+int gui_run(App *a, const char *shot_path, const char *font_path)
+{
+    if (gui_init(shot_path, font_path) != 0)
+        return 1;
+    while (gui_frame(a))
+        ;
+    gui_close();
+    return a->s.phase == PH_CLOSED ? 1 : 0;
 }

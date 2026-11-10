@@ -26,8 +26,9 @@ pid_t spawn_server(int heartbeat, int turn_limit, int grace, const char *log_pat
 {
     /* 不同測試程式用不同的 port，避免同時跑時撞在一起 */
     *port = 20000 + (getpid() * 7) % 20000;
-    char ps[16], hb[16], tl[16], gr[16];
+    char ps[16], hb[16], tl[16], gr[16], wp[16];
     snprintf(ps, sizeof(ps), "%d", *port);
+    snprintf(wp, sizeof(wp), "%d", *port + 1); /* 網頁 port 用下一號 */
     snprintf(hb, sizeof(hb), "%d", heartbeat);
     snprintf(tl, sizeof(tl), "%d", turn_limit);
     snprintf(gr, sizeof(gr), "%d", grace);
@@ -36,7 +37,7 @@ pid_t spawn_server(int heartbeat, int turn_limit, int grace, const char *log_pat
     if (pid == 0) {
         if (!freopen(log_path, "w", stderr))
             _exit(127);
-        execl("./bin/server", "server", "-t", hb, "-T", tl, "-g", gr, ps, (char *)NULL);
+        execl("./bin/server", "server", "-t", hb, "-T", tl, "-g", gr, "-w", wp, ps, (char *)NULL);
         _exit(127);
     }
     for (int i = 0; i < 50; i++) {

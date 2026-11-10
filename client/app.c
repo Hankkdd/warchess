@@ -1,7 +1,6 @@
 #include "app.h"
 
 #include <stdio.h>
-#include <sys/socket.h>
 #include <time.h>
 
 #include "bot.h"
@@ -19,7 +18,7 @@ static void send_to_server(void *ctx, const Cmd *c)
     char buf[PROTO_MAX_LINE];
     int n = fmt_cmd(buf, sizeof(buf), c);
     if (n > 0 && a->connected && conn_send(&a->conn, buf, n) != 0)
-        shutdown(a->conn.fd, SHUT_RDWR); /* 讓網路 thread 發現連線斷了，由 app_pump 統一處理 */
+        conn_abort(&a->conn); /* 讓連線斷掉，由 app_pump 統一處理 */
 }
 
 int app_connect(App *a, const Map *map, const char *name, const char *host, int port)

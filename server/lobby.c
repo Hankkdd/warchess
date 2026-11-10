@@ -1,4 +1,5 @@
 #include "lobby.h"
+#include "ws.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,6 +111,17 @@ static void *writer_main(void *arg)
     Client *c = arg;
     OutMsg *m;
     while ((m = outbox_pop(&c->out))) {
+        if (c->ws) {
+            /* 網頁版：每一則訊息包成一個 WebSocket 文字 frame */
+            uint8_t hdr[10];
+            int hl = ws_frame_header(hdr, m->len);
+            if (send(c->fd, hdr, (size_t)hl, MSG_NOSIGNAL) != hl) {
+                free(m);
+                shutdown(c->fd, SHUT_RDWR);
+                outbox_close(&c->out);
+                continue;
+            }
+        }
         size_t off = 0;
         while (off < m->len) {
             ssize_t k = send(c->fd, m->data + off, m->len - off, MSG_NOSIGNAL);
@@ -129,12 +141,13 @@ static void *writer_main(void *arg)
 
 /* ---- 連線 ---- */
 
-Client *client_new(Lobby *L, int fd)
+Client *client_new(Lobby *L, int fd, int ws)
 {
     Client *c = calloc(1, sizeof(*c));
     if (!c)
         return NULL;
     c->fd = fd;
+    c->ws = ws; /* 要在 writer thread 啟動前設好 */
     c->seat = -1;
     atomic_store(&c->last_seen, (long)time(NULL));
     outbox_init(&c->out);

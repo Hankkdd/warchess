@@ -24,6 +24,7 @@ typedef struct Room Room;
 
 typedef struct Client {
     int fd;
+    int ws; /* 從 WebSocket port 連進來的（網頁版）：收的時候要解 frame、送的時候要包 frame；建立後不再改 */
     int id;
     char name[PROTO_MAX_NAME];
     int has_hello;
@@ -78,8 +79,8 @@ typedef struct {
 
 void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace);
 
-/* 新連線：登記到大廳並啟動它的 writer thread */
-Client *client_new(Lobby *L, int fd);
+/* 新連線：登記到大廳並啟動它的 writer thread；ws 表示是 WebSocket 連線 */
+Client *client_new(Lobby *L, int fd, int ws);
 /* 處理收到的一行（已去掉換行） */
 void client_handle_line(Lobby *L, Client *c, const char *line);
 /* 送一則 ERR（例如一行太長），之後呼叫的人會斷線 */
