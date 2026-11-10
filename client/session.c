@@ -190,6 +190,13 @@ static void on_event(Session *s, const Event *e)
 
     apply_event(&s->g, e);
     s->last_shot_target = (e->type == EV_ATTACK || e->type == EV_CHARGE) ? e->target : -1;
+    if (e->type == EV_ATTACK || e->type == EV_CHARGE) {
+        s->fx_serial++;
+        s->fx_from = e->unit;
+        s->fx_to = e->target;
+        s->fx_hit = e->hit;
+        s->fx_melee = e->type == EV_CHARGE || e->kind == ATK_MELEE;
+    }
     describe_event(s, e);
     s->pending = 0;
 

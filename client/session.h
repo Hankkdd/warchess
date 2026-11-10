@@ -44,6 +44,9 @@ typedef struct {
     char log[SESSION_LOG_LINES][96]; /* 最近的事件，log[0] 最新 */
     int log_n;
     int last_shot_target; /* 最近一次被攻擊的隊員，畫面可以拿來閃一下；-1 表示沒有 */
+    /* 最近一次攻擊，給畫面播特效：fx_serial 每次攻擊加 1，畫面看到變了就播一次 */
+    int fx_serial;
+    int fx_from, fx_to, fx_hit, fx_melee;
     int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
 
     long last_ping;

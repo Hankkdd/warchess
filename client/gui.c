@@ -8,17 +8,20 @@
  */
 #include "gui.h"
 
+#include <math.h>
 #include <raylib.h>
+#include <rlgl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define TILE 72
+#define VIEW_W 820 /* 3D 棋盤的視窗大小 */
+#define VIEW_H 560
 #define BOARD_X 20
 #define BOARD_Y 64
-#define PANEL_X (BOARD_X + MAP_W * TILE + 24)
+#define PANEL_X (BOARD_X + VIEW_W + 24)
 #define WIN_W (PANEL_X + 380)
-#define WIN_H (BOARD_Y + MAP_H * TILE + 110)
+#define WIN_H (BOARD_Y + VIEW_H + 110)
 
 static const Color BG = {24, 26, 32, 255};
 static const Color TILE_COLOR[TILE_TYPE_COUNT] = {
@@ -28,7 +31,6 @@ static const Color TILE_COLOR[TILE_TYPE_COUNT] = {
     [TILE_RIVER] = {80, 140, 200, 255},
 };
 static const Color SEAT_COLOR[NUM_SEATS] = {{52, 120, 220, 255}, {214, 64, 64, 255}};
-static const Color MOVE_HINT = {80, 200, 120, 150};
 static const Color SHOOT_HINT = {255, 70, 70, 255};
 static const Color HEAL_HINT = {90, 230, 120, 255};
 static const Color MARK_HINT = {255, 210, 60, 255};
@@ -163,11 +165,13 @@ static void load_fonts(const char *want_cjk)
         fprintf(stderr, "找不到中文字型，中文會顯示成問號；用 -f 指定一個 .ttf\n");
 
     if (l) {
-        int cps[128], k = 0;
+        int cps[136], k = 0;
         for (int i = 32; i < 127; i++)
             cps[k++] = i;
         cps[k++] = 0xB7;   /* · */
         cps[k++] = 0x2026; /* … */
+        for (int a = 0x2190; a <= 0x2193; a++)
+            cps[k++] = a; /* ← ↑ → ↓ */
         latin = LoadFontEx(l, FONT_PX, cps, k);
         SetTextureFilter(latin.texture, TEXTURE_FILTER_BILINEAR);
         latin_ok = latin.glyphCount > 0;
@@ -185,11 +189,6 @@ static int button(const char *label, Rectangle r, int enabled)
     float w = text_w(label, 22);
     text(label, r.x + (r.width - w) / 2, r.y + (r.height - 22) / 2, 22, enabled ? TEXT : DIM);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-}
-
-static Rectangle tile_rect(int x, int y)
-{
-    return (Rectangle){(float)(BOARD_X + x * TILE), (float)(BOARD_Y + y * TILE), TILE, TILE};
 }
 
 static const char TYPE_CHAR[UNIT_TYPE_COUNT] = {'A', 'S', 'M', 'R'};
@@ -221,7 +220,7 @@ static int hit_chance(const GameState *g, int a, int t, AttackKind kind)
 }
 
 /* 這一格在目前模式下能不能點，以及要畫什麼顏色的框；回傳 0 表示不能點 */
-static int target_hint(Session *s, int who, Color *col, int *chance)
+static int is_target_hint(Session *s, int who, Color *col, int *chance)
 {
     GameState *g = &s->g;
     int me = s->seat, act = g->active_unit;
@@ -265,112 +264,364 @@ static int target_hint(Session *s, int who, Color *col, int *chance)
     }
 }
 
-/* ---- 畫面 ---- */
+/* ---- 3D 棋盤 ----
+ * 世界座標：格子 (x, y) 的中心在 (x + 0.5, 高度, y + 0.5)；y 軸朝上。
+ * 正交相機從斜上方往下看（俯角 40°、預設偏 30°），可以用 ←／→ 每次轉 45°。
+ * 棋盤畫在左邊 VIEW_W × VIEW_H 的區域：用 rlViewport 限制範圍，投影也照這個區域的比例重設，
+ * 這樣不用 RenderTexture，視窗的 MSAA 反鋸齒還有效。 */
 
-static void draw_tile(const GameState *g, int x, int y)
+#define CAM_PITCH 40.0f
+#define CAM_YAW0 30.0f /* 預設斜 30°，看起來比較立體 */
+#define CAM_FOVY 9.8f /* 正交相機看到的高度（世界單位），越小棋盤越大 */
+#define UNIT_SCALE 1.25f
+
+static Camera3D cam;
+static float yaw_cur = 0, yaw_target = 0;
+static int yaw_for_seat = -1;
+static float disp_x[NUM_UNITS], disp_z[NUM_UNITS]; /* 畫面上的位置，平滑追上實際位置 */
+static int disp_ready = 0;
+static int fx_seen = 0;
+static double fx_time = -10;
+static int fx_from, fx_to, fx_hit, fx_melee;
+static Vector3 fx_a, fx_b;
+static int hover_x = -1, hover_y = -1;
+
+static float tile_top(const GameState *g, int x, int y)
 {
-    Rectangle r = tile_rect(x, y);
-    Tile t = g->map.tiles[y][x];
-    Color c = TILE_COLOR[t];
-    if (t == TILE_PLAIN && (x + y) % 2)
-        c = ColorBrightness(c, -0.05f);
-    DrawRectangleRec(r, c);
-    float cx = r.x + TILE / 2.0f, cy = r.y + TILE / 2.0f;
-    if (t == TILE_FOREST) { /* 三棵小樹 */
-        for (int k = 0; k < 3; k++) {
-            float tx = r.x + 14 + k * 22, ty = r.y + (k == 1 ? 18 : 30);
-            DrawTriangle((Vector2){tx, ty}, (Vector2){tx - 9, ty + 18}, (Vector2){tx + 9, ty + 18},
-                         (Color){50, 100, 50, 255});
-        }
-    } else if (t == TILE_MOUNTAIN) {
-        DrawTriangle((Vector2){cx - 6, r.y + 12}, (Vector2){r.x + 8, r.y + TILE - 12},
-                     (Vector2){r.x + TILE - 16, r.y + TILE - 12}, (Color){110, 95, 80, 255});
-        DrawTriangle((Vector2){cx + 14, r.y + 26}, (Vector2){cx - 4, r.y + TILE - 12},
-                     (Vector2){r.x + TILE - 6, r.y + TILE - 12}, (Color){125, 108, 92, 255});
-    } else if (t == TILE_RIVER) {
-        for (int k = 0; k < 3; k++)
-            DrawLineEx((Vector2){r.x + 10, cy - 14 + k * 14}, (Vector2){r.x + TILE - 10, cy - 10 + k * 14}, 2,
-                       (Color){170, 210, 240, 200});
+    switch (g->map.tiles[y][x]) {
+    case TILE_FOREST: return 0.26f;
+    case TILE_MOUNTAIN: return 0.55f;
+    case TILE_RIVER: return 0.06f;
+    default: return 0.2f;
     }
 }
 
-static void draw_objectives(const GameState *g)
+static void update_camera(Session *s, float dt)
+{
+    if (yaw_for_seat != s->seat && s->seat >= 0) {
+        /* 讓自己的隊伍在左邊：席位 1 轉 180° */
+        yaw_for_seat = s->seat;
+        yaw_target = yaw_cur = CAM_YAW0 + (s->seat == 1 ? 180.0f : 0.0f);
+    }
+    if (IsKeyPressed(KEY_LEFT))
+        yaw_target -= 45;
+    if (IsKeyPressed(KEY_RIGHT))
+        yaw_target += 45;
+    yaw_cur += (yaw_target - yaw_cur) * fminf(1.0f, dt * 8);
+
+    Vector3 center = {MAP_W / 2.0f, 0, MAP_H / 2.0f};
+    float yr = yaw_cur * DEG2RAD, pr = CAM_PITCH * DEG2RAD, dist = 30;
+    cam.position = (Vector3){center.x + sinf(yr) * cosf(pr) * dist, sinf(pr) * dist,
+                             center.z + cosf(yr) * cosf(pr) * dist};
+    cam.target = center;
+    cam.up = (Vector3){0, 1, 0};
+    cam.fovy = CAM_FOVY;
+    cam.projection = CAMERA_ORTHOGRAPHIC;
+}
+
+static void quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color col)
+{
+    DrawTriangle3D(a, b, c, col);
+    DrawTriangle3D(a, c, d, col);
+}
+
+/* 有明暗的方塊：上面最亮，東西向的側面最暗，像是光從固定方向照下來 */
+static void shaded_box(Vector3 c, float sx, float sy, float sz, Color col)
+{
+    float x0 = c.x - sx / 2, x1 = c.x + sx / 2, y0 = c.y - sy / 2, y1 = c.y + sy / 2, z0 = c.z - sz / 2,
+          z1 = c.z + sz / 2;
+    Color side_z = ColorBrightness(col, -0.18f), side_x = ColorBrightness(col, -0.32f);
+    quad((Vector3){x0, y1, z0}, (Vector3){x0, y1, z1}, (Vector3){x1, y1, z1}, (Vector3){x1, y1, z0}, col);
+    quad((Vector3){x0, y0, z1}, (Vector3){x1, y0, z1}, (Vector3){x1, y1, z1}, (Vector3){x0, y1, z1}, side_z);
+    quad((Vector3){x0, y0, z0}, (Vector3){x0, y1, z0}, (Vector3){x1, y1, z0}, (Vector3){x1, y0, z0}, side_z);
+    quad((Vector3){x1, y0, z0}, (Vector3){x1, y1, z0}, (Vector3){x1, y1, z1}, (Vector3){x1, y0, z1}, side_x);
+    quad((Vector3){x0, y0, z0}, (Vector3){x0, y0, z1}, (Vector3){x0, y1, z1}, (Vector3){x0, y1, z0}, side_x);
+}
+
+static void draw_terrain(const GameState *g)
+{
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            Tile t = g->map.tiles[y][x];
+            float h = tile_top(g, x, y);
+            Color c = TILE_COLOR[t];
+            if (t == TILE_PLAIN && (x + y) % 2)
+                c = ColorBrightness(c, -0.06f);
+            float cx = x + 0.5f, cz = y + 0.5f;
+            shaded_box((Vector3){cx, h / 2 - 0.3f, cz}, 0.98f, h + 0.6f, 0.98f, c);
+            if (t == TILE_FOREST) {
+                const float off[3][2] = {{-0.22f, -0.18f}, {0.2f, -0.1f}, {-0.02f, 0.22f}};
+                for (int k = 0; k < 3; k++) {
+                    Vector3 base = {cx + off[k][0], h, cz + off[k][1]};
+                    DrawCylinder(base, 0.04f, 0.04f, 0.12f, 6, (Color){90, 60, 40, 255});
+                    base.y += 0.1f;
+                    DrawCylinder(base, 0, 0.17f, 0.42f, 8, (Color){48, 105, 52, 255});
+                    DrawCylinderWires(base, 0, 0.17f, 0.42f, 8, (Color){30, 70, 34, 255});
+                }
+            } else if (t == TILE_MOUNTAIN) {
+                Vector3 base = {cx - 0.08f, h, cz - 0.05f};
+                DrawCylinder(base, 0, 0.42f, 0.55f, 5, (Color){128, 112, 96, 255});
+                DrawCylinderWires(base, 0, 0.42f, 0.55f, 5, (Color){90, 78, 66, 255});
+                base = (Vector3){cx + 0.2f, h, cz + 0.18f};
+                DrawCylinder(base, 0, 0.26f, 0.34f, 5, (Color){140, 124, 106, 255});
+            }
+        }
+}
+
+static void draw_objectives3d(const GameState *g)
 {
     for (int i = 0; i < g->map.obj_n; i++) {
-        Rectangle r = tile_rect(g->map.obj_x[i], g->map.obj_y[i]);
-        Vector2 c = {r.x + TILE / 2.0f, r.y + TILE / 2.0f};
+        int x = g->map.obj_x[i], y = g->map.obj_y[i];
         int owner = objective_owner(g, i);
-        Color ring = owner >= 0 ? SEAT_COLOR[owner] : (Color){90, 90, 90, 255};
-        /* 菱形 */
-        Vector2 top = {c.x, c.y - 26}, left = {c.x - 26, c.y}, bottom = {c.x, c.y + 26}, right = {c.x + 26, c.y};
-        DrawTriangle(top, left, right, (Color){250, 240, 200, 255});
-        DrawTriangle(left, bottom, right, (Color){250, 240, 200, 255});
-        DrawLineEx(top, left, 4, ring);
-        DrawLineEx(left, bottom, 4, ring);
-        DrawLineEx(bottom, right, 4, ring);
-        DrawLineEx(right, top, 4, ring);
+        Color flag = owner >= 0 ? SEAT_COLOR[owner] : (Color){235, 235, 235, 255};
+        Vector3 base = {x + 0.5f, tile_top(g, x, y), y + 0.5f};
+        DrawCylinder(base, 0.4f, 0.42f, 0.04f, 20, (Color){245, 232, 190, 255});
+        DrawCylinderWires(base, 0.4f, 0.42f, 0.04f, 20, (Color){150, 130, 90, 255});
+        Vector3 pole = {base.x + 0.25f, base.y, base.z - 0.25f};
+        DrawCylinder(pole, 0.025f, 0.025f, 0.9f, 6, (Color){70, 70, 70, 255});
+        shaded_box((Vector3){pole.x - 0.17f, pole.y + 0.78f, pole.z}, 0.32f, 0.2f, 0.03f, flag);
+    }
+}
+
+static int is_target_hint(Session *s, int who, Color *col, int *chance); /* 下面定義 */
+
+static Vector3 unit_base(const GameState *g, int i)
+{
+    int tx = (int)floorf(disp_x[i]), ty = (int)floorf(disp_z[i]);
+    if (tx < 0) tx = 0;
+    if (tx >= MAP_W) tx = MAP_W - 1;
+    if (ty < 0) ty = 0;
+    if (ty >= MAP_H) ty = MAP_H - 1;
+    return (Vector3){disp_x[i], tile_top(g, tx, ty), disp_z[i]};
+}
+
+/* 單位的立體造型：身體、頭，加上各職業的配件 */
+static void draw_unit3d(Session *s, int i, int flash)
+{
+    GameState *g = &s->g;
+    Unit *u = &g->units[i];
+    Vector3 b = unit_base(g, i);
+    Color col = SEAT_COLOR[u->owner_seat];
+    if (u->done)
+        col = ColorBrightness(col, -0.45f);
+    if (flash)
+        col = WHITE;
+    Color dark = ColorBrightness(col, -0.4f);
+    float scale = u->type == UNIT_SCOUT ? 0.85f : 1.0f;
+    float face = u->owner_seat == 0 ? 1.0f : -1.0f; /* 武器朝向敵方 */
+
+    if (i == g->active_unit)
+        DrawCylinder((Vector3){b.x, b.y + 0.005f, b.z}, 0.42f, 0.42f, 0.02f, 24, (Color){255, 220, 80, 255});
+    DrawCylinder((Vector3){b.x, b.y + 0.01f, b.z}, 0.3f, 0.3f, 0.02f, 16, (Color){0, 0, 0, 60}); /* 影子 */
+
+    /* 以腳底為中心整個放大；raylib 的形狀函式會套用 rlgl 目前的矩陣 */
+    rlPushMatrix();
+    rlTranslatef(b.x, b.y, b.z);
+    rlScalef(UNIT_SCALE, UNIT_SCALE, UNIT_SCALE);
+    rlTranslatef(-b.x, -b.y, -b.z);
+
+    float body_h = 0.42f * scale, body_r = (u->type == UNIT_ASSAULT ? 0.22f : 0.18f) * scale;
+    DrawCylinder(b, body_r * 0.85f, body_r, body_h, 12, col);
+    DrawCylinderWires(b, body_r * 0.85f, body_r, body_h, 12, dark);
+    Vector3 head = {b.x, b.y + body_h + 0.12f * scale, b.z};
+    DrawSphere(head, 0.13f * scale, ColorBrightness(col, 0.25f));
+
+    switch (u->type) {
+    case UNIT_ASSAULT: /* 肩甲加短槍 */
+        shaded_box((Vector3){b.x, b.y + body_h - 0.04f, b.z}, 0.52f, 0.1f, 0.24f, dark);
+        shaded_box((Vector3){b.x + 0.22f * face, b.y + 0.26f, b.z + 0.1f}, 0.3f, 0.07f, 0.07f, (Color){50, 50, 50, 255});
+        break;
+    case UNIT_SNIPER: /* 長槍 */
+        shaded_box((Vector3){b.x + 0.3f * face, b.y + 0.3f, b.z + 0.08f}, 0.72f, 0.05f, 0.05f, (Color){40, 40, 40, 255});
+        break;
+    case UNIT_MEDIC: /* 頭上的紅十字 */
+        shaded_box((Vector3){head.x, head.y + 0.22f, head.z}, 0.26f, 0.08f, 0.08f, (Color){230, 40, 40, 255});
+        shaded_box((Vector3){head.x, head.y + 0.22f, head.z}, 0.08f, 0.08f, 0.26f, (Color){230, 40, 40, 255});
+        break;
+    case UNIT_SCOUT: /* 天線 */
+        DrawCylinder((Vector3){b.x - 0.1f, head.y, b.z - 0.05f}, 0.012f, 0.012f, 0.4f, 4, (Color){40, 40, 40, 255});
+        DrawSphere((Vector3){b.x - 0.1f, head.y + 0.42f, b.z - 0.05f}, 0.035f, (Color){240, 80, 80, 255});
+        break;
+    default:
+        break;
+    }
+    if (u->marked) /* 被標記：頭上的黃色準星環 */
+        DrawCircle3D((Vector3){head.x, head.y + 0.35f, head.z}, 0.16f, (Vector3){1, 0, 0}, 90, MARK_HINT);
+    rlPopMatrix();
+}
+
+/* 每一幀：把畫面上的位置往實際位置靠，看起來是走過去的 */
+static void animate_units(const GameState *g, float dt)
+{
+    for (int i = 0; i < NUM_UNITS; i++) {
+        float tx = g->units[i].x + 0.5f, tz = g->units[i].y + 0.5f;
+        if (!disp_ready || fabsf(tx - disp_x[i]) + fabsf(tz - disp_z[i]) > 8) {
+            disp_x[i] = tx;
+            disp_z[i] = tz;
+            continue;
+        }
+        float k = fminf(1.0f, dt * 9);
+        disp_x[i] += (tx - disp_x[i]) * k;
+        disp_z[i] += (tz - disp_z[i]) * k;
+    }
+    disp_ready = 1;
+}
+
+/* 滑鼠指到哪一格：從滑鼠打一條射線，看先撞到哪個格子或單位 */
+static void pick_tile(const GameState *g)
+{
+    hover_x = hover_y = -1;
+    Vector2 m = GetMousePosition();
+    if (m.x < BOARD_X || m.y < BOARD_Y || m.x >= BOARD_X + VIEW_W || m.y >= BOARD_Y + VIEW_H)
+        return;
+    Ray ray = GetScreenToWorldRayEx((Vector2){m.x - BOARD_X, m.y - BOARD_Y}, cam, VIEW_W, VIEW_H);
+    float best = 1e9f;
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            float h = tile_top(g, x, y);
+            int who = unit_at(g, x, y);
+            if (who >= 0)
+                h += 0.75f * UNIT_SCALE; /* 點到單位身上也算這一格 */
+            BoundingBox box = {{(float)x, -0.3f, (float)y}, {x + 1.0f, h, y + 1.0f}};
+            RayCollision rc = GetRayCollisionBox(ray, box);
+            if (rc.hit && rc.distance < best) {
+                best = rc.distance;
+                hover_x = x;
+                hover_y = y;
+            }
+        }
+}
+
+static void draw_hints3d(Session *s)
+{
+    GameState *g = &s->g;
+    int act = session_can_act(s) ? g->active_unit : -1;
+    rlDisableDepthMask(); /* 半透明的提示不要擋住後面的東西 */
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            float h = tile_top(g, x, y) + 0.015f;
+            if (act >= 0 && mode == MODE_MOVE && validate_move(g, s->seat, act, x, y) == OK)
+                DrawCube((Vector3){x + 0.5f, h, y + 0.5f}, 0.9f, 0.02f, 0.9f, Fade((Color){80, 220, 120, 255}, 0.55f));
+        }
+    rlEnableDepthMask();
+    for (int i = 0; i < NUM_UNITS; i++) {
+        Color hc;
+        int chance;
+        if (!unit_alive(&g->units[i]) || !is_target_hint(s, i, &hc, &chance))
+            continue;
+        Vector3 b = unit_base(g, i);
+        DrawCubeWires((Vector3){b.x, b.y + 0.4f, b.z}, 0.92f, 0.8f, 0.92f, hc);
+        DrawCubeWires((Vector3){b.x, b.y + 0.4f, b.z}, 0.95f, 0.83f, 0.95f, hc);
+    }
+    if (hover_x >= 0) {
+        float h = tile_top(g, hover_x, hover_y);
+        DrawCubeWires((Vector3){hover_x + 0.5f, h, hover_y + 0.5f}, 0.98f, 0.02f, 0.98f, WHITE);
+    }
+}
+
+static void draw_fx3d(Session *s)
+{
+    if (s->fx_serial != fx_seen) {
+        fx_seen = s->fx_serial;
+        fx_time = GetTime();
+        fx_from = s->fx_from;
+        fx_to = s->fx_to;
+        fx_hit = s->fx_hit;
+        fx_melee = s->fx_melee;
+        fx_a = unit_base(&s->g, fx_from);
+        fx_b = (Vector3){s->g.units[fx_to].x + 0.5f, 0, s->g.units[fx_to].y + 0.5f};
+        fx_b.y = tile_top(&s->g, s->g.units[fx_to].x, s->g.units[fx_to].y);
+    }
+    double t = GetTime() - fx_time;
+    if (t > 0.5)
+        return;
+    Vector3 a = {fx_a.x, fx_a.y + 0.32f, fx_a.z}, b = {fx_b.x, fx_b.y + 0.32f, fx_b.z};
+    if (fx_melee) {
+        a = unit_base(&s->g, fx_from); /* 衝鋒時攻擊者是移動後的位置 */
+        a.y += 0.32f;
+    }
+    Color c = fx_hit ? (Color){255, 230, 90, 255} : (Color){200, 200, 200, 255};
+    float f = (float)(t / 0.5);
+    if (!fx_melee) {
+        DrawLine3D(a, b, Fade(c, 1 - f));
+        Vector3 bullet = {a.x + (b.x - a.x) * fminf(1, f * 2), a.y + (b.y - a.y) * fminf(1, f * 2),
+                          a.z + (b.z - a.z) * fminf(1, f * 2)};
+        DrawSphere(bullet, 0.05f, c);
+    }
+    if (fx_hit && f > 0.3f) /* 命中：目標身上爆一下 */
+        DrawSphere(b, 0.1f + 0.25f * f, Fade((Color){255, 140, 40, 255}, 1 - f));
+}
+
+/* 畫完 3D 之後，在螢幕上補 2D 的編號、血條、命中率 */
+static void draw_overlay2d(Session *s)
+{
+    GameState *g = &s->g;
+    for (int i = 0; i < NUM_UNITS; i++) {
+        Unit *u = &g->units[i];
+        if (!unit_alive(u))
+            continue;
+        Vector3 b = unit_base(g, i);
+        Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + 0.95f * UNIT_SCALE, b.z}, cam, VIEW_W, VIEW_H);
+        p.x += BOARD_X;
+        p.y += BOARD_Y;
+        char label[8];
+        snprintf(label, sizeof(label), "%c%d", TYPE_CHAR[u->type], i);
+        float w = text_w(label, 16);
+        DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
+        text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
+        int max = UNIT_STATS[u->type].max_hp;
+        Rectangle bar = {p.x - 22, p.y, 44, 5};
+        DrawRectangleRec(bar, (Color){30, 30, 30, 220});
+        bar.width = 44 * (float)u->hp / (float)max;
+        DrawRectangleRec(bar, u->hp * 3 > max ? (Color){90, 220, 90, 255} : (Color){240, 170, 40, 255});
+
+        Color hc;
+        int chance;
+        if (is_target_hint(s, i, &hc, &chance) && chance >= 0) {
+            char pct[16];
+            snprintf(pct, sizeof(pct), "%d%%", chance);
+            float pw = text_w(pct, 18);
+            DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 20}, 0.4f, 4, Fade(BLACK, 0.6f));
+            text(pct, p.x - pw / 2, p.y + 9, 18, hc);
+        }
     }
 }
 
 static void draw_board(Session *s, int flash)
 {
     GameState *g = &s->g;
-    int me = s->seat;
-    int act = session_can_act(s) ? g->active_unit : -1;
+    float dt = GetFrameTime();
+    update_camera(s, dt);
+    animate_units(g, dt);
+    pick_tile(g);
 
-    for (int y = 0; y < MAP_H; y++)
-        for (int x = 0; x < MAP_W; x++) {
-            draw_tile(g, x, y);
-            if (act >= 0 && mode == MODE_MOVE && validate_move(g, me, act, x, y) == OK)
-                DrawRectangleRec(tile_rect(x, y), MOVE_HINT);
-        }
-    for (int i = 0; i <= MAP_W; i++)
-        DrawLine(BOARD_X + i * TILE, BOARD_Y, BOARD_X + i * TILE, BOARD_Y + MAP_H * TILE, (Color){0, 0, 0, 50});
-    for (int i = 0; i <= MAP_H; i++)
-        DrawLine(BOARD_X, BOARD_Y + i * TILE, BOARD_X + MAP_W * TILE, BOARD_Y + i * TILE, (Color){0, 0, 0, 50});
-    draw_objectives(g);
+    DrawRectangle(BOARD_X, BOARD_Y, VIEW_W, VIEW_H, (Color){34, 38, 46, 255});
+    BeginMode3D(cam);
+    /* 只畫在左邊的棋盤區域，投影照這個區域的比例重設 */
+    rlDrawRenderBatchActive();
+    rlViewport(BOARD_X, GetScreenHeight() - BOARD_Y - VIEW_H, VIEW_W, VIEW_H);
+    rlMatrixMode(RL_PROJECTION);
+    rlLoadIdentity();
+    double top = cam.fovy / 2.0, right = top * VIEW_W / (double)VIEW_H;
+    rlOrtho(-right, right, -top, top, 0.01, 1000.0);
+    rlMatrixMode(RL_MODELVIEW);
+    rlDisableBackfaceCulling();
 
-    for (int i = 0; i < NUM_UNITS; i++) {
-        Unit *u = &g->units[i];
-        if (!unit_alive(u))
-            continue;
-        Rectangle r = tile_rect(u->x, u->y);
-        Vector2 c = {r.x + TILE / 2.0f, r.y + TILE / 2.0f - 4};
-        Color col = SEAT_COLOR[u->owner_seat];
-        if (u->done)
-            col = ColorBrightness(col, -0.45f);
-        if (i == s->last_shot_target && flash)
-            col = WHITE;
+    draw_terrain(g);
+    draw_objectives3d(g);
+    for (int i = 0; i < NUM_UNITS; i++)
+        if (unit_alive(&g->units[i]))
+            draw_unit3d(s, i, flash && i == s->last_shot_target);
+    draw_fx3d(s);
+    draw_hints3d(s);
 
-        if (i == g->active_unit)
-            DrawCircleV(c, 29, (Color){255, 220, 80, 255});
-        DrawCircleV(c, 24, col);
-        if (u->owner_seat == me)
-            DrawCircleLinesV(c, 24, WHITE);
-        char label[8];
-        snprintf(label, sizeof(label), "%c%d", TYPE_CHAR[u->type], i);
-        float w = text_w(label, 20);
-        text(label, c.x - w / 2, c.y - 10, 20, WHITE);
-        if (u->marked) /* 被標記：右上角的準星 */
-            DrawCircleLinesV((Vector2){r.x + TILE - 12, r.y + 12}, 7, MARK_HINT);
+    rlEnableBackfaceCulling();
+    rlDrawRenderBatchActive();
+    EndMode3D();
+    rlViewport(0, 0, GetScreenWidth(), GetScreenHeight());
 
-        int max = UNIT_STATS[u->type].max_hp;
-        Rectangle bar = {r.x + 8, r.y + TILE - 10, TILE - 16, 5};
-        DrawRectangleRec(bar, (Color){40, 40, 40, 200});
-        bar.width = (TILE - 16) * (float)u->hp / (float)max;
-        DrawRectangleRec(bar, u->hp * 3 > max ? (Color){90, 220, 90, 255} : (Color){240, 170, 40, 255});
-
-        Color hc;
-        int chance;
-        if (target_hint(s, i, &hc, &chance)) {
-            DrawRectangleLinesEx((Rectangle){r.x + 2, r.y + 2, TILE - 4, TILE - 4}, 4, hc);
-            if (chance >= 0) {
-                char pct[16];
-                snprintf(pct, sizeof(pct), "%d%%", chance);
-                text(pct, r.x + 5, r.y + 3, 16, hc);
-            }
-        }
-    }
+    draw_overlay2d(s);
+    text("← → 旋轉視角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
 static void draw_top_bar(Session *s)
@@ -384,7 +635,7 @@ static void draw_top_bar(Session *s)
         const char *turn = s->phase == PH_OVER ? "對局結束" : session_my_turn(s) ? "輪到你" : "對手行動中";
         Color tc = s->phase == PH_OVER ? DIM : session_my_turn(s) ? (Color){120, 230, 140, 255} : DIM;
         float w = text_w(turn, 26);
-        text(turn, BOARD_X + MAP_W * TILE - w, 18, 26, tc);
+        text(turn, BOARD_X + VIEW_W - w, 18, 26, tc);
     } else {
         text("戰棋", BOARD_X, 14, 34, TEXT);
     }
@@ -446,7 +697,7 @@ static char room_input[8] = "";
 
 static void lobby_ui(Session *s)
 {
-    float cx = BOARD_X + MAP_W * TILE / 2.0f;
+    float cx = BOARD_X + VIEW_W / 2.0f;
     text("1v1 線上小隊戰術", cx - text_w("1v1 線上小隊戰術", 28) / 2, BOARD_Y + 60, 28, TEXT);
     if (button("開房間", (Rectangle){cx - 120, BOARD_Y + 140, 240, 52}, s->phase == PH_LOBBY))
         session_create_room(s);
@@ -473,7 +724,7 @@ static void lobby_ui(Session *s)
 
 static void room_ui(Session *s)
 {
-    float cx = BOARD_X + MAP_W * TILE / 2.0f;
+    float cx = BOARD_X + VIEW_W / 2.0f;
     char buf[64];
     snprintf(buf, sizeof(buf), "房號 %d", s->room_id);
     text(buf, cx - text_w(buf, 40) / 2, BOARD_Y + 80, 40, TEXT);
@@ -495,7 +746,7 @@ static void action_bar(Session *s)
         mode = MODE_MOVE;
     }
 
-    float x = BOARD_X, y = BOARD_Y + MAP_H * TILE + 12, w = 112, h = 40, gap = 8;
+    float x = BOARD_X, y = BOARD_Y + VIEW_H + 12, w = 112, h = 40, gap = 8;
     const char *skill = can ? SKILL_NAME[g->units[g->active_unit].type] : "技能"; /* 對手的隊員不顯示 */
     const char *labels[4] = {"移動 1", "射擊 2", "近戰 3", NULL};
     char skill_label[32];
@@ -529,10 +780,9 @@ static void play_input(Session *s)
 
     if (!session_my_turn(s) || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         return;
-    Vector2 m = GetMousePosition();
-    int x = (int)((m.x - BOARD_X) / TILE), y = (int)((m.y - BOARD_Y) / TILE);
-    if (m.x < BOARD_X || m.y < BOARD_Y || !in_bounds(x, y))
-        return;
+    if (hover_x < 0)
+        return; /* 滑鼠不在棋盤上 */
+    int x = hover_x, y = hover_y;
     int who = unit_at(g, x, y);
 
     if (g->active_unit == -1) {
@@ -570,11 +820,11 @@ static void play_input(Session *s)
 
 static void over_ui(Session *s)
 {
-    float cx = BOARD_X + MAP_W * TILE / 2.0f;
-    DrawRectangle(BOARD_X, BOARD_Y + MAP_H * TILE / 2 - 70, MAP_W * TILE, 140, (Color){0, 0, 0, 170});
+    float cx = BOARD_X + VIEW_W / 2.0f;
+    DrawRectangle(BOARD_X, BOARD_Y + VIEW_H / 2 - 70, VIEW_W, 140, (Color){0, 0, 0, 170});
     const char *msg = s->g.winner_seat < 0 ? "平手" : s->g.winner_seat == s->seat ? "你贏了" : "你輸了";
-    text(msg, cx - text_w(msg, 48) / 2, BOARD_Y + MAP_H * TILE / 2.0f - 56, 48, TEXT);
-    if (button("回大廳", (Rectangle){cx - 90, BOARD_Y + MAP_H * TILE / 2.0f + 8, 180, 46}, 1))
+    text(msg, cx - text_w(msg, 48) / 2, BOARD_Y + VIEW_H / 2.0f - 56, 48, TEXT);
+    if (button("回大廳", (Rectangle){cx - 90, BOARD_Y + VIEW_H / 2.0f + 8, 180, 46}, 1))
         session_leave(s);
 }
 
