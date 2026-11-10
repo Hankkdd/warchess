@@ -114,7 +114,8 @@ static void broadcast_events(Room *r, const EventList *out)
     }
 }
 
-#define WS_PING_INTERVAL 3 /* 秒 */
+#define WS_PING_INTERVAL 3  /* 秒 */
+#define WEB_FILE_TIMEOUT 120 /* 秒 */
 
 /* ---- writer thread ---- */
 
@@ -692,12 +693,15 @@ void lobby_tick(Lobby *L)
         for (Client *c = L->clients; c; c = c->next) {
             /* 網頁版的分頁切到背景時，瀏覽器會停掉畫面更新，client 自己的 PING 就送不出來。
              * 改由 server 送 WebSocket ping：瀏覽器在背景也會自動回 pong，reader 收到任何資料都算活著 */
-            if (c->ws && now - c->last_ping >= WS_PING_INTERVAL) {
+            int open = atomic_load(&c->ws_open);
+            if (c->ws && open && now - c->last_ping >= WS_PING_INTERVAL) {
                 if (outbox_push(&c->out, "", 0) != 0)
                     shutdown(c->fd, SHUT_RDWR);
                 c->last_ping = now;
             }
-            if (now - atomic_load(&c->last_seen) > L->heartbeat_timeout)
+            /* 還在傳網頁檔案（或還沒握手）的連線不會送任何東西進來；資料檔有幾 MB，慢的網路要傳很久，給寬一點 */
+            int limit = c->ws && !open ? WEB_FILE_TIMEOUT : L->heartbeat_timeout;
+            if (now - atomic_load(&c->last_seen) > limit)
                 shutdown(c->fd, SHUT_RDWR); /* reader 的 recv 會回傳 0，由它收尾 */
         }
 

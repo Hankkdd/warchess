@@ -31,6 +31,7 @@ typedef struct Client {
     char token[PROTO_TOKEN_LEN]; /* 重連時要帶回來，證明是本人 */
     Room *room;
     int seat;
+    atomic_int ws_open;    /* 網頁版：WebSocket 握手完成了（在那之前這條連線可能還在傳網頁檔案） */
     long last_ping;        /* 網頁版：上次送 WebSocket ping 的時間（秒），只有計時 thread 碰 */
     atomic_long last_seen; /* 最後一次收到訊息的時間（秒），計時 thread 會讀 */
     Outbox out;

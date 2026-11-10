@@ -132,6 +132,8 @@ static int web_handshake(Client *c)
                      accept);
     /* 這時還沒有任何訊息排進佇列（要等 client 送 HELLO），所以直接送不會跟 writer 搶 */
     send_all(c->fd, resp, (size_t)n);
+    atomic_store(&c->last_seen, (long)time(NULL));
+    atomic_store(&c->ws_open, 1); /* 從這裡開始計時 thread 才會送 ping，不會插進 HTTP 回應裡 */
     return 1;
 }
 
