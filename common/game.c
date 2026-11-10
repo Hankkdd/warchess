@@ -19,7 +19,7 @@ const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
     [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 13, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
     [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
     [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 9, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
-    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "符文匠", FAC_DWARF, 9, 3, 3, 9, D(1, 4, 0), 9, D(1, 4, 0), SK_ENGRAVE, 0, 2},
+    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "弩手", FAC_DWARF, 9, 3, 4, 8, D(1, 6, 0), 9, D(1, 4, 0), SK_NONE, 0, 2},
     [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 11, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
 
     [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 11, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
@@ -29,12 +29,12 @@ const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
     [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 14, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
     [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 6, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
 
-    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 10, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
-    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 18, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
-    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 9, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
-    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 7, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
-    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 7, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
-    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 7, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
+    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 11, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
+    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 19, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
+    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 10, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
+    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 8, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
+    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 8, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
+    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 8, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
 };
 
 /* 擊殺分：每個陣營全滅時對方拿到的總分都是 8，人少的陣營每名比較值錢。
@@ -52,17 +52,17 @@ const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
     [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊傷害加倍",
     [U_PRIEST] = "治療（技能，1 點）：3 格內的一名隊友回 1d6+2 血，並解除感染",
     [U_RANGER] = "標記（技能，1 點）：射程內一名敵人到回合結束前，全隊攻擊它都取得優勢",
-    [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2",
+    [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2、傷害 +2",
     [U_DW_SHIELD] = "盾牆（被動）：相鄰的隊友被射擊時，射擊方劣勢。不能射擊",
     [U_DW_GUNNER] = "齊射（被動）：同一次啟動的第二發射擊，命中門檻 −2",
-    [U_DW_RUNESMITH] = "刻印（技能，1 點）：相鄰隊友本回合下次攻擊傷害 +3",
+    [U_DW_RUNESMITH] = "沒有技能；射程中等的穩定火力",
     [U_DW_BERSERKER] = "狂斧（被動）：近戰命中時，目標旁邊的另一名敵人也受 1 點傷害。不能射擊",
     [U_GS_WARBOSS] = "戰嚎（技能，1 點，每回合一次）：2 格內的隊友本回合移動 +1",
     [U_GS_GOBLIN] = "引爆（技能，1 點）：周圍 1 格（含斜角）所有單位受 1d6+2 傷害，連自己人也會炸到；自己陣亡。控制值 0",
     [U_GS_AXE] = "沒有技能；吃綠皮的衝鋒加成（先移動再近戰，傷害 +2）。不能射擊",
     [U_GS_SPEAR] = "穿刺（被動）：射擊無視掩體",
     [U_GS_TROLL] = "再生（被動）：每次啟動開始時回 2 血。不能射擊",
-    [U_GS_SHAMAN] = "狂熱（技能，1 點，每回合一次）：全隊怒氣 +2",
+    [U_GS_SHAMAN] = "狂熱（技能，1 點，每回合一次）：2 格內的隊友（含自己）本回合下次攻擊傷害 +2",
     [U_PL_PRIEST] = "散播（技能，1 點，每回合一次）：2 格內所有敵人感染",
     [U_PL_HULK] = "膿皮（被動）：近戰攻擊它的敵人會被感染。不能射擊",
     [U_PL_BANNER] = "腐臭（被動）：2 格內的敵人命中門檻 +2。不能射擊",
@@ -73,9 +73,9 @@ const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
 
 const char *const FACTION_DESC[FACTION_COUNT] = {
     [FAC_KINGDOM] = "王國遊騎隊：4 人，每人一個專屬技能",
-    [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可射擊或近戰兩次）、頑強（不受重傷影響）",
-    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（擲出 18 以上存 1 點，沒中時自動花 1 點重擲）、衝鋒（先移動再近戰傷害 +2）",
-    [FAC_PLAGUE] = "腐沼教團：感染（打中就感染，每次啟動扣 1 血）、腐皮（單次 3 點以上的傷害減 1）",
+    [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可以射擊兩次或近戰兩次）",
+    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（每次啟動的第一次攻擊沒中，自動重擲一次）、衝鋒（先移動再近戰，傷害 +2）",
+    [FAC_PLAGUE] = "腐沼教團：感染（打中就感染：受到的攻擊傷害 +2，治療才會解除）、腐皮（單次 3 點以上的傷害減 1）",
 };
 
 const FactionInfo FACTIONS[FACTION_COUNT] = {
@@ -142,7 +142,7 @@ const char *skill_name(Skill s)
 {
     static const char *names[] = {
         [SK_NONE] = NULL,      [SK_CHARGE] = "衝鋒", [SK_AIM] = "瞄準",    [SK_HEAL] = "治療",
-        [SK_MARK] = "標記",    [SK_COMMAND] = "號令", [SK_ENGRAVE] = "刻印", [SK_WARCRY] = "戰嚎",
+        [SK_MARK] = "標記",    [SK_COMMAND] = "號令", [SK_WARCRY] = "戰嚎",
         [SK_EXPLODE] = "引爆", [SK_FRENZY] = "狂熱", [SK_SPREAD] = "散播",  [SK_DRAIN] = "汲取",
     };
     return (unsigned)s < sizeof(names) / sizeof(names[0]) ? names[s] : NULL;
@@ -320,18 +320,10 @@ int tile_is_cover(const GameState *g, int x, int y)
     return t == TILE_FOREST || t == TILE_MOUNTAIN;
 }
 
-int is_injured(const GameState *g, int unit)
-{
-    const Unit *u = &g->units[unit];
-    if (faction_of(g, unit) == FAC_DWARF)
-        return 0; /* 頑強 */
-    return u->hp * 2 < stats_of(u)->max_hp;
-}
-
 int move_budget(const GameState *g, int unit)
 {
     const Unit *u = &g->units[unit];
-    int mv = stats_of(u)->move + u->move_bonus - (is_injured(g, unit) ? 1 : 0);
+    int mv = stats_of(u)->move + u->move_bonus;
     if (g->counter && mv > COUNTER_MOVE)
         mv = COUNTER_MOVE; /* 反擊時移動有上限 */
     return mv < 0 ? 0 : mv;
@@ -452,8 +444,6 @@ int attack_need(const GameState *g, int attacker, int target, AttackKind kind)
     const Unit *t = &g->units[target];
     const UnitStats *s = stats_of(a);
     int need = kind == ATK_SHOOT ? s->shoot_need + distance(a->x, a->y, t->x, t->y) / 2 : s->melee_need;
-    if (is_injured(g, attacker))
-        need += 2;
     if (ally_with_passive_near(g, t->owner_seat, PA_STENCH, a->x, a->y, 2, -1))
         need += 2; /* 腐臭 */
     need += a->buff_need; /* 號令 */
@@ -489,7 +479,9 @@ int final_damage(const GameState *g, int attacker, int target, AttackKind kind, 
         d += 2; /* 綠皮衝鋒 */
     if ((stats_of(a)->passive & PA_EXECUTE) && t->infected)
         d += 2; /* 處決 */
-    d += a->buff_dmg; /* 刻印 */
+    d += a->buff_dmg; /* 號令、狂熱 */
+    if (t->infected)
+        d += 2; /* 感染：受到的攻擊傷害 +2 */
     if (faction_of(g, target) == FAC_PLAGUE && d >= 3)
         d -= 1; /* 腐皮 */
     return d;
@@ -723,7 +715,6 @@ ErrCode validate_skill(const GameState *g, int seat, int unit, int target)
     const UnitStats *s = stats_of(u);
     switch (s->skill) {
     case SK_COMMAND:
-    case SK_ENGRAVE:
         if (!is_ally(g, seat, target) || target == unit)
             return E_BAD_TARGET;
         return unit_dist(g, unit, target) == 1 ? OK : E_OUT_OF_RANGE;
@@ -813,7 +804,7 @@ static void heal(Unit *u, int amount)
     u->hp = u->hp + amount > max ? max : u->hp + amount;
 }
 
-/* 攻擊結果（ATTACK 與 CHARGE 共用）：扣血、感染、膿皮、波及、用掉加成、怒氣 */
+/* 攻擊結果（ATTACK 與 CHARGE 共用）：扣血、感染、膿皮、波及、用掉加成 */
 static void resolve_attack(GameState *g, const Event *ev, AttackKind kind)
 {
     Unit *a = &g->units[ev->unit];
@@ -829,8 +820,6 @@ static void resolve_attack(GameState *g, const Event *ev, AttackKind kind)
         hurt(&g->units[ev->splash], 1); /* 狂斧 */
     a->buff_need = 0;
     a->buff_dmg = 0;
-    if (g->faction[a->owner_seat] == FAC_GREENSKIN)
-        g->rage[a->owner_seat] = ev->rage;
     if (kind == ATK_SHOOT) {
         g->shots++;
         g->aimed = 0; /* 瞄準只加倍下一發 */
@@ -846,9 +835,7 @@ static void apply_skill(GameState *g, const Event *ev)
     switch (stats_of(u)->skill) {
     case SK_COMMAND:
         g->units[ev->target].buff_need = -2;
-        break;
-    case SK_ENGRAVE:
-        g->units[ev->target].buff_dmg = 3;
+        g->units[ev->target].buff_dmg = 2;
         break;
     case SK_WARCRY:
         u->skill_used = 1;
@@ -871,7 +858,9 @@ static void apply_skill(GameState *g, const Event *ev)
         return;
     case SK_FRENZY:
         u->skill_used = 1;
-        g->rage[seat] = ev->rage;
+        for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+            if (unit_alive(&g->units[i]) && distance(g->units[i].x, g->units[i].y, u->x, u->y) <= 2)
+                g->units[i].buff_dmg = 2;
         break;
     case SK_SPREAD:
         u->skill_used = 1;
@@ -905,11 +894,6 @@ void apply_event(GameState *g, const Event *ev)
             u->countered = 1;
         if (stats_of(u)->passive & PA_REGEN)
             heal(u, 2); /* 再生 */
-        if (u->infected) {
-            hurt(u, 1); /* 感染 */
-            if (u->hp <= 0)
-                finish_activation(g); /* 撐不住，這次啟動直接結束 */
-        }
         break;
     }
     case EV_MOVE:

@@ -126,7 +126,7 @@ static void test_map_and_init(void)
     CHECK(strcmp(skill_name(SK_DRAIN), "汲取") == 0 && skill_name(SK_NONE) == NULL);
 }
 
-static void test_move_and_injury(void)
+static void test_move(void)
 {
     GameState g = setup(FAC_KINGDOM, FAC_DWARF);
     CHECK(move_cost(&g, 0, 3, 4) == 2);
@@ -137,11 +137,8 @@ static void test_move_and_injury(void)
     CHECK(validate_move(&g, 0, 0, 0, 4) == E_BLOCKED);
     CHECK(validate_move(&g, 1, 8, 10, 4) == E_NOT_YOUR_TURN);
 
-    g.units[0].hp = 5; /* 12 血剩 5：重傷 */
-    CHECK(is_injured(&g, 0) && move_budget(&g, 0) == 2);
-    CHECK(validate_move(&g, 0, 0, 3, 4) == OK);
-    g.units[9].hp = 1; /* 矮人頑強：不受重傷影響 */
-    CHECK(!is_injured(&g, 9));
+    g.units[0].hp = 2; /* 沒有重傷規則：血少也照常移動 */
+    CHECK(move_budget(&g, 0) == 3);
 }
 
 static void test_attack_limits(void)
@@ -205,11 +202,28 @@ static void test_damage_rules(void)
     CHECK(p.units[3].type == U_PL_ASSASSIN);
     CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4);
     p.units[8].infected = 1;
-    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 6); /* 處決 */
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4 + 2 + 2); /* 處決 +2、感染 +2 */
+    CHECK(final_damage(&p, 4, 8, ATK_SHOOT, 1) == 3);         /* 感染：所有攻擊傷害 +2 */
 
     GameState d = setup(FAC_DWARF, FAC_KINGDOM);
-    d.units[4].buff_dmg = 3;
-    CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 5); /* 刻印 */
+    CHECK(d.units[1].type == U_DW_CAPTAIN);
+    place(&d, 1, 5, 2);
+    place(&d, 4, 6, 2);
+    activate(&d, 1);
+    CHECK(validate_skill(&d, 0, 1, 4) == OK);
+    apply(&d, (Event){.type = EV_SKILL, .unit = 1, .target = 4, .aux = -1, .splash = -1});
+    CHECK(d.units[4].buff_need == -2 && d.units[4].buff_dmg == 2); /* 號令：門檻 −2、傷害 +2 */
+    CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 4);
+
+    GameState f = setup(FAC_GREENSKIN, FAC_KINGDOM);
+    CHECK(f.units[7].type == U_GS_SHAMAN);
+    place(&f, 7, 5, 2);
+    place(&f, 1, 6, 3);  /* 2 格內 */
+    place(&f, 2, 9, 2);  /* 太遠 */
+    activate(&f, 7);
+    apply(&f, (Event){.type = EV_SKILL, .unit = 7, .target = -1, .aux = -1, .splash = -1});
+    CHECK(f.units[7].buff_dmg == 2 && f.units[1].buff_dmg == 2 && f.units[2].buff_dmg == 0); /* 狂熱 */
+    CHECK(f.units[7].skill_used && validate_skill(&f, 0, 7, -1) == E_ALREADY_DONE);
 }
 
 static void test_counteract(void)
@@ -253,7 +267,7 @@ static void test_infection_and_heal(void)
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 14); /* 啟動時扣 1 */
+    CHECK(g.units[8].hp == 15); /* 啟動時不再扣血 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);
@@ -385,13 +399,13 @@ static void test_srv_roundtrip(void)
         {.type = EV_ACTIVATE, .seq = 1, .unit = 2, .splash = -1},
         {.type = EV_MOVE, .seq = 2, .unit = 2, .x = 3, .y = 4, .splash = -1},
         {.type = EV_ATTACK, .seq = 3, .unit = 9, .target = 5, .kind = ATK_MELEE, .roll = 4, .roll2 = 3, .reroll = 19,
-         .need = 11, .hit = 1, .dmg = 7, .splash = 6, .rage = 2},
+         .need = 11, .hit = 1, .dmg = 7, .splash = 6},
         {.type = EV_CHARGE, .seq = 3, .unit = 0, .target = 9, .kind = ATK_MELEE, .x = 4, .y = 2, .roll = 9, .need = 6,
          .hit = 1, .dmg = 8, .splash = -1},
         {.type = EV_HEAL, .seq = 3, .unit = 2, .target = 3, .amount = 5, .splash = -1},
         {.type = EV_AIM, .seq = 3, .unit = 1, .splash = -1},
         {.type = EV_MARK, .seq = 3, .unit = 3, .target = 9, .splash = -1},
-        {.type = EV_SKILL, .seq = 3, .unit = 5, .target = 9, .amount = 4, .aux = 6, .rage = 0, .splash = -1},
+        {.type = EV_SKILL, .seq = 3, .unit = 5, .target = 9, .amount = 4, .aux = 6, .splash = -1},
         {.type = EV_END_ACT, .seq = 4, .unit = 6, .splash = -1},
         {.type = EV_PASS, .seq = 4, .splash = -1},
         {.type = EV_TIMEOUT, .seq = 4, .unit = 5, .splash = -1},
@@ -434,7 +448,6 @@ static void test_snapshot_roundtrip(void)
     g.active_unit = 9;
     g.ap = 1;
     g.counter = 1;
-    g.rage[0] = 4;
     g.score[0] = 1;
     g.units[1].hp = -2;
     g.units[10].infected = 1;
@@ -451,7 +464,7 @@ static void test_snapshot_roundtrip(void)
     fmt_snapshot(again, sizeof(again), &m.snap);
     again[n - 1] = '\0';
     CHECK(strcmp(buf, again) == 0);
-    CHECK(m.snap.faction[0] == FAC_GREENSKIN && m.snap.rage[0] == 4 && m.snap.counter == 1);
+    CHECK(m.snap.faction[0] == FAC_GREENSKIN && m.snap.counter == 1);
     CHECK(!m.snap.units[14].present && m.snap.units[14].owner_seat == 1);
 }
 
@@ -520,29 +533,23 @@ static void test_match_basics(void)
 
 static void test_match_rage(void)
 {
+    /* 綠皮怒氣：每次啟動的第一次攻擊沒中，自動重擲一次；第二次攻擊就不會 */
     Map map = test_map();
     Match m;
     EventList out;
-    RollSeq rs = {{18, 3}, 2, 0}; /* 擲 18 命中、存 1 點怒氣 */
+    RollSeq rs = {{2, 15, 3, 2}, 4, 0}; /* 擲 2 沒中 → 重擲 15 命中、傷害 3；第二擊擲 2 沒中、不重擲 */
     match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs);
-    place(&m.g, 1, 5, 2);
+    CHECK(m.g.units[0].type == U_GS_WARBOSS);
+    place(&m.g, 0, 5, 2);
     place(&m.g, 8, 6, 2);
-    Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
+    Cmd c = cmd(CMD_ACTIVATE, 0, 0, 0);
     match_command(&m, 0, &c, &out);
-    c = cmd(CMD_MELEE, 1, 8, 0);
+    c = cmd(CMD_MELEE, 0, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].hit && out.ev[0].rage == 1 && m.g.rage[0] == 1);
-
-    RollSeq rs2 = {{2, 15, 3}, 3, 0}; /* 擲 2 沒中 → 花怒氣重擲 15 命中 */
-    match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs2);
-    m.g.rage[0] = 1;
-    place(&m.g, 1, 5, 2);
-    place(&m.g, 8, 6, 2);
-    c = cmd(CMD_ACTIVATE, 1, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = cmd(CMD_MELEE, 1, 8, 0);
+    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 15 && out.ev[0].hit);
+    c = cmd(CMD_SHOOT, 0, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 15 && out.ev[0].hit && out.ev[0].rage == 0);
+    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 0 && !out.ev[0].hit);
 }
 
 static void test_match_forfeit(void)
@@ -630,7 +637,7 @@ static void test_full_games(void)
 int main(void)
 {
     test_map_and_init();
-    test_move_and_injury();
+    test_move();
     test_attack_limits();
     test_attack_modifiers();
     test_damage_rules();

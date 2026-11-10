@@ -71,8 +71,6 @@ static void print_board(const Session *s)
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         printf("  席位 %d%s %s%s：", seat, seat == s->seat ? "（你）" : "", FACTIONS[g->faction[seat]].label,
                g->faction[seat] == FAC_GREENSKIN ? "" : "");
-        if (g->faction[seat] == FAC_GREENSKIN)
-            printf("怒氣 %d ", g->rage[seat]);
         for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
             const Unit *u = &g->units[i];
             if (!u->present)
@@ -120,9 +118,9 @@ static void help(void)
            "  f <目標>            近戰（目標要相鄰）\n"
            "  c <目標>            衝鋒（劍士：多走 2 格並近戰，用掉整次啟動）\n"
            "  aim                瞄準（長弓手：沒移動時，下一發傷害加倍）\n"
-           "  h <隊友>            治療（牧師：相鄰隊友，也會解除感染）\n"
+           "  h <隊友>            治療（牧師：3 格內的隊友，也會解除感染）\n"
            "  k <目標>            標記（遊俠：全隊攻擊它時取得優勢）\n"
-           "  sk [對象]           其他陣營的技能（號令、刻印、戰嚎、引爆、狂熱、散播、汲取）\n"
+           "  sk [對象]           其他陣營的技能（號令、戰嚎、引爆、狂熱、散播、汲取）\n"
            "  p                  放棄這次反擊\n"
            "  fac <1-4>          在房間裡選陣營：1 王國遊騎隊 2 矮人鐵衛 3 綠皮戰幫 4 腐沼教團\n"
            "  e                  結束這名隊員的行動\n"

@@ -244,17 +244,17 @@ int fmt_event(char *buf, size_t sz, const Event *e)
     case EV_ACTIVATE: return put(buf, sz, "EV_ACTIVATE %u %d\n", s, e->unit);
     case EV_MOVE:     return put(buf, sz, "EV_MOVE %u %d %d %d\n", s, e->unit, e->x, e->y);
     case EV_ATTACK:
-        return put(buf, sz, "EV_ATTACK %u %d %d %s %d %d %d %d %d %d %d %d\n", s, e->unit, e->target,
+        return put(buf, sz, "EV_ATTACK %u %d %d %s %d %d %d %d %d %d %d\n", s, e->unit, e->target,
                    e->kind == ATK_MELEE ? "MELEE" : "SHOOT", e->roll, e->roll2, e->reroll, e->need, e->hit, e->dmg,
-                   e->splash, e->rage);
+                   e->splash);
     case EV_CHARGE:
-        return put(buf, sz, "EV_CHARGE %u %d %d %d %d %d %d %d %d %d %d %d %d\n", s, e->unit, e->target, e->x, e->y,
-                   e->roll, e->roll2, e->reroll, e->need, e->hit, e->dmg, e->splash, e->rage);
+        return put(buf, sz, "EV_CHARGE %u %d %d %d %d %d %d %d %d %d %d %d\n", s, e->unit, e->target, e->x, e->y,
+                   e->roll, e->roll2, e->reroll, e->need, e->hit, e->dmg, e->splash);
     case EV_HEAL:     return put(buf, sz, "EV_HEAL %u %d %d %d\n", s, e->unit, e->target, e->amount);
     case EV_AIM:      return put(buf, sz, "EV_AIM %u %d\n", s, e->unit);
     case EV_MARK:     return put(buf, sz, "EV_MARK %u %d %d\n", s, e->unit, e->target);
     case EV_SKILL:
-        return put(buf, sz, "EV_SKILL %u %d %d %d %d %d\n", s, e->unit, e->target, e->amount, e->aux, e->rage);
+        return put(buf, sz, "EV_SKILL %u %d %d %d %d\n", s, e->unit, e->target, e->amount, e->aux);
     case EV_END_ACT:  return put(buf, sz, "EV_END_ACT %u %d\n", s, e->unit);
     case EV_PASS:     return put(buf, sz, "EV_PASS %u\n", s);
     case EV_TIMEOUT:  return put(buf, sz, "EV_TIMEOUT %u %d\n", s, e->unit);
@@ -268,18 +268,17 @@ int fmt_event(char *buf, size_t sz, const Event *e)
 }
 
 /* SNAPSHOT <seq> <map> <round> <turn> <active> <ap> <counter> <moved> <aimed> <shots> <melees>
- *          <faction0> <faction1> <rage0> <rage1> <score0> <score1> <unit> ...
+ *          <faction0> <faction1> <score0> <score1> <unit> ...
  * unit = id,type,x,y,hp,done,marked,infected,countered,buff_need,buff_dmg,move_bonus,skill_used
  * 只列出有的隊員（空位不列）；所屬席位由 id 決定 */
-#define SNAP_HEAD 18
+#define SNAP_HEAD 16
 #define UNIT_FIELDS 13
 
 int fmt_snapshot(char *buf, size_t sz, const GameState *g)
 {
-    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %d %d %d %d", g->last_seq, g->map.id,
+    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %d %d", g->last_seq, g->map.id,
                 g->round, g->turn_seat, g->active_unit, g->ap, g->counter, g->moved, g->aimed, g->shots, g->melees,
-                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, g->rage[0], g->rage[1], g->score[0],
-                g->score[1]);
+                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, g->score[0], g->score[1]);
     if (n < 0)
         return -1;
     for (int i = 0; i < NUM_UNITS; i++) {
@@ -378,8 +377,7 @@ static int parse_snapshot(const Args *a, GameState *g)
         if (!to_int(a->argv[1 + i], head[i]))
             return 0;
     int f0 = faction_from_name(a->argv[12]), f1 = faction_from_name(a->argv[13]);
-    if (f0 < 0 || f1 < 0 || !to_int(a->argv[14], &g->rage[0]) || !to_int(a->argv[15], &g->rage[1]) ||
-        !to_int(a->argv[16], &g->score[0]) || !to_int(a->argv[17], &g->score[1]))
+    if (f0 < 0 || f1 < 0 || !to_int(a->argv[14], &g->score[0]) || !to_int(a->argv[15], &g->score[1]))
         return 0;
     g->faction[0] = (Faction)f0;
     g->faction[1] = (Faction)f1;
@@ -417,7 +415,7 @@ static int parse_event(const Args *a, Event *e)
     }
     if (strcmp(t, "EV_ATTACK") == 0) {
         e->type = EV_ATTACK;
-        if (a->argc != 13)
+        if (a->argc != 12)
             return 0;
         if (strcmp(a->argv[4], "SHOOT") == 0)
             e->kind = ATK_SHOOT;
@@ -425,10 +423,10 @@ static int parse_event(const Args *a, Event *e)
             e->kind = ATK_MELEE;
         else
             return 0;
-        int *dst[] = {&e->roll, &e->roll2, &e->reroll, &e->need, &e->hit, &e->dmg, &e->splash, &e->rage};
+        int *dst[] = {&e->roll, &e->roll2, &e->reroll, &e->need, &e->hit, &e->dmg, &e->splash};
         if (!to_int(a->argv[2], &e->unit) || !to_int(a->argv[3], &e->target))
             return 0;
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 7; i++)
             if (!to_int(a->argv[5 + i], dst[i]))
                 return 0;
         return 1;
@@ -436,8 +434,8 @@ static int parse_event(const Args *a, Event *e)
     if (strcmp(t, "EV_CHARGE") == 0) {
         e->type = EV_CHARGE;
         e->kind = ATK_MELEE;
-        return ints(a, 2, 12, (int *[]){&e->unit, &e->target, &e->x, &e->y, &e->roll, &e->roll2, &e->reroll,
-                                         &e->need, &e->hit, &e->dmg, &e->splash, &e->rage});
+        return ints(a, 2, 11, (int *[]){&e->unit, &e->target, &e->x, &e->y, &e->roll, &e->roll2, &e->reroll,
+                                         &e->need, &e->hit, &e->dmg, &e->splash});
     }
     if (strcmp(t, "EV_HEAL") == 0) {
         e->type = EV_HEAL;
@@ -453,7 +451,7 @@ static int parse_event(const Args *a, Event *e)
     }
     if (strcmp(t, "EV_SKILL") == 0) {
         e->type = EV_SKILL;
-        return ints(a, 2, 5, (int *[]){&e->unit, &e->target, &e->amount, &e->aux, &e->rage});
+        return ints(a, 2, 4, (int *[]){&e->unit, &e->target, &e->amount, &e->aux});
     }
     if (strcmp(t, "EV_END_ACT") == 0) {
         e->type = EV_END_ACT;

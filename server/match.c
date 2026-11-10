@@ -61,14 +61,13 @@ static int roll_dice(Match *m, Dice d)
 
 /* 擲命中與傷害：
  *   - 優勢擲兩次取高、劣勢擲兩次取低
- *   - 綠皮：任何一顆擲出 RAGE_ROLL 以上存 1 點怒氣；沒中而且有怒氣就自動花 1 點重擲一次
+ *   - 綠皮怒氣：每次啟動的第一次攻擊沒中，自動重擲一次
  *   - 傷害加成與減免交給共用規則的 final_damage，client 拿到的是最後的數字 */
 static Event resolve_attack(Match *m, int attacker, int target, AttackKind kind)
 {
     const GameState *g = &m->g;
     int seat = seat_of_unit(attacker);
-    int green = g->faction[seat] == FAC_GREENSKIN;
-    int rage = g->rage[seat];
+    int rage = g->faction[seat] == FAC_GREENSKIN && g->active_unit == attacker && g->shots + g->melees == 0;
     Event ev = {.type = EV_ATTACK, .unit = attacker, .target = target, .kind = kind, .splash = -1};
     ev.need = attack_need(g, attacker, target, kind);
     int mode = attack_mode(g, attacker, target, kind);
@@ -78,16 +77,10 @@ static Event resolve_attack(Match *m, int attacker, int target, AttackKind kind)
         ev.roll2 = m->roll(m->roll_ctx, DICE_SIDES);
         eff = mode > 0 ? (ev.roll > ev.roll2 ? ev.roll : ev.roll2) : (ev.roll < ev.roll2 ? ev.roll : ev.roll2);
     }
-    if (green && (ev.roll >= RAGE_ROLL || ev.roll2 >= RAGE_ROLL) && rage < MAX_RAGE)
-        rage++;
-    if (green && eff < ev.need && rage > 0) {
-        rage--;
+    if (rage && eff < ev.need) {
         ev.reroll = m->roll(m->roll_ctx, DICE_SIDES);
         eff = ev.reroll;
-        if (ev.reroll >= RAGE_ROLL && rage < MAX_RAGE)
-            rage++;
     }
-    ev.rage = rage;
     ev.hit = eff >= ev.need;
     if (ev.hit) {
         const UnitStats *st = stats_of(&g->units[attacker]);
@@ -101,14 +94,10 @@ static Event resolve_attack(Match *m, int attacker, int target, AttackKind kind)
 static Event resolve_skill(Match *m, int unit, int target)
 {
     const GameState *g = &m->g;
-    int seat = seat_of_unit(unit);
-    Event ev = {.type = EV_SKILL, .unit = unit, .target = target, .aux = -1, .splash = -1, .rage = g->rage[seat]};
+    Event ev = {.type = EV_SKILL, .unit = unit, .target = target, .aux = -1, .splash = -1};
     switch (stats_of(&g->units[unit])->skill) {
     case SK_EXPLODE:
         ev.amount = roll_dice(m, EXPLODE_DICE);
-        break;
-    case SK_FRENZY:
-        ev.rage = g->rage[seat] + 2 > MAX_RAGE ? MAX_RAGE : g->rage[seat] + 2;
         break;
     case SK_DRAIN:
         ev.amount = roll_dice(m, DRAIN_DICE);
@@ -133,7 +122,7 @@ ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out)
             return e;
         ev.type = EV_ACTIVATE;
         ev.unit = c->unit;
-        break; /* 感染可能在啟動時就把它扣死，所以也要檢查全滅與回合結束 */
+        break;
 
     case CMD_MOVE:
         if ((e = validate_move(g, seat, c->unit, c->x, c->y)) != OK)

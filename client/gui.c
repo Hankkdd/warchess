@@ -271,8 +271,7 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
         case SK_MARK:
             *col = MARK_HINT;
             return validate_mark(g, me, act, who) == OK;
-        case SK_COMMAND:
-        case SK_ENGRAVE: /* 對隊友 */
+        case SK_COMMAND: /* 對隊友 */
             *col = HEAL_HINT;
             return validate_skill(g, me, act, who) == OK;
         case SK_DRAIN:
@@ -446,8 +445,8 @@ static void draw_unit3d(Session *s, int i, int flash)
     /* 第三段才會給各陣營專屬造型；先把新兵種對應到四種基本造型 */
     int style;
     switch (u->type) {
-    case U_LONGBOW: case U_DW_GUNNER: case U_GS_SPEAR: case U_PL_ARCHER: style = 1; break;          /* 長兵器 */
-    case U_PRIEST: case U_DW_RUNESMITH: case U_GS_SHAMAN: case U_PL_PRIEST: case U_PL_LEECH: style = 2; break; /* 施法 */
+    case U_LONGBOW: case U_DW_GUNNER: case U_DW_RUNESMITH: case U_GS_SPEAR: case U_PL_ARCHER: style = 1; break;          /* 長兵器 */
+    case U_PRIEST: case U_GS_SHAMAN: case U_PL_PRIEST: case U_PL_LEECH: style = 2; break; /* 施法 */
     case U_RANGER: case U_GS_GOBLIN: case U_PL_BANNER: style = 3; break;                            /* 輕裝 */
     default: style = 0; break;                                                                       /* 近戰 */
     }
@@ -1043,12 +1042,8 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
         strcat(st_line, "感染 ");
     if (u->marked)
         strcat(st_line, "被標記 ");
-    if (unit_alive(u) && is_injured(g, i))
-        strcat(st_line, "重傷 ");
-    if (u->buff_need)
-        strcat(st_line, "號令中 ");
-    if (u->buff_dmg)
-        strcat(st_line, "刻印中 ");
+    if (u->buff_need || u->buff_dmg)
+        strcat(st_line, "下次攻擊強化 ");
     if (u->done)
         strcat(st_line, "已行動 ");
     if (st_line[0])
@@ -1078,11 +1073,6 @@ static void draw_panel(Session *s)
             char fh[64];
             snprintf(fh, sizeof(fh), "%s%s", FACTIONS[g->faction[seat]].label, seat == s->seat ? "（你）" : "");
             text(fh, x, y, 16, SEAT_COLOR[seat]);
-            if (g->faction[seat] == FAC_GREENSKIN) {
-                char rg[32];
-                snprintf(rg, sizeof(rg), "怒氣 %d／%d", g->rage[seat], MAX_RAGE);
-                text(rg, x + 200, y, 16, (Color){255, 120, 80, 255});
-            }
             y += 19;
             for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
                 Unit *u = &g->units[i];
@@ -1201,9 +1191,9 @@ static void room_ui(Session *s)
     /* 選陣營：四個按鈕，選中的有金框；按準備之前都可以換 */
     static const char *desc[FACTION_COUNT] = {
         "4 人・萬用：衝鋒、瞄準、治療、標記",
-        "5 人・精英：連擊、不受重傷影響",
-        "8 人・人海：怒氣重擲、衝鋒加傷",
-        "6 人・消耗：感染、腐皮減傷",
+        "5 人・精英：連擊（射擊或近戰兩次）",
+        "8 人・人海：第一擊沒中重擲、衝鋒加傷",
+        "6 人・消耗：感染（受傷 +2）、腐皮減傷",
     };
     text("選擇陣營", cx - text_w("選擇陣營", 20) / 2, BOARD_Y + 108, 20, TEXT);
     for (int f = 0; f < FACTION_COUNT; f++) {

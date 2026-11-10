@@ -115,8 +115,7 @@ static int try_skill(const GameState *g, unsigned *seed, int seat, int me, Cmd *
             }
         return 0;
     }
-    case SK_COMMAND:
-    case SK_ENGRAVE: /* 給還沒行動、而且附近有敵人可以打的隊友 */
+    case SK_COMMAND: /* 給還沒行動、而且附近有敵人可以打的隊友 */
         for (int t = 0; t < NUM_UNITS; t++) {
             const Unit *a = &g->units[t];
             if (validate_skill(g, seat, me, t) == OK && !a->done && !a->buff_need && !a->buff_dmg &&
@@ -139,7 +138,7 @@ static int try_skill(const GameState *g, unsigned *seed, int seat, int me, Cmd *
         return 0;
     }
     case SK_FRENZY:
-        if (g->rage[seat] <= MAX_RAGE - 2 && validate_skill(g, seat, me, -1) == OK) {
+        if (validate_skill(g, seat, me, -1) == OK) {
             *out = with_target(CMD_SKILL, me, -1);
             return 1;
         }

@@ -186,7 +186,7 @@ static void describe_event(Session *s, const Event *e)
         int mode = attack_mode(g, e->unit, e->target, e->kind);
         if (e->roll2)
             snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
-        if (e->reroll) { /* 綠皮花怒氣重擲 */
+        if (e->reroll) { /* 綠皮怒氣：第一擊沒中重擲 */
             size_t l = strlen(dice);
             snprintf(dice + l, sizeof(dice) - l, "，怒氣重擲 %d", e->reroll);
         }
@@ -215,11 +215,10 @@ static void describe_event(Session *s, const Event *e)
     case EV_SKILL: {
         const char *who = unit_label(g, e->unit);
         switch (stats_of(&g->units[e->unit])->skill) {
-        case SK_COMMAND: add_log(s, "%s 號令 %s（下次攻擊門檻 −2）", who, unit_label(g, e->target)); break;
-        case SK_ENGRAVE: add_log(s, "%s 刻印 %s（下次攻擊傷害 +3）", who, unit_label(g, e->target)); break;
+        case SK_COMMAND: add_log(s, "%s 號令 %s（下次攻擊門檻 −2、傷害 +2）", who, unit_label(g, e->target)); break;
         case SK_WARCRY:  add_log(s, "%s 戰嚎（附近隊友本回合移動 +1）", who); break;
         case SK_EXPLODE: add_log(s, "%s 引爆！周圍單位各受 %d 傷害", who, e->amount); break;
-        case SK_FRENZY:  add_log(s, "%s 狂熱（怒氣 %d）", who, e->rage); break;
+        case SK_FRENZY:  add_log(s, "%s 狂熱（附近隊友下次攻擊傷害 +2）", who); break;
         case SK_SPREAD:  add_log(s, "%s 散播瘟疫（附近敵人感染）", who); break;
         case SK_DRAIN:
             add_log(s, "%s 汲取 %s %d 點，%s 回復", who, unit_label(g, e->target), e->amount, unit_label(g, e->aux));

@@ -12,9 +12,8 @@
  *   - 每次啟動 2 點行動點；移動、射擊、近戰、技能各花 1 點（衝鋒花 2 點）
  *   - 一次啟動中射擊、近戰各最多一次（矮人「連擊」各兩次）
  *   - 攻擊擲 d20 ≥ 門檻就命中；目標在森林／山地，射擊方劣勢；目標被標記，攻擊方優勢
- *   - 重傷（血量低於一半）：移動 −1、命中門檻 +2（矮人不受影響）
  *   - 反擊：自己的隊員都動完、對方還有隊員沒動時，可以讓一名已行動的隊員做 1 個動作
- *   - 每回合結束時佔領據點的一方，每個據點得 1 分；4 回合後比總分；全滅提前結束
+ *   - 每回合結束時佔領據點的一方，每個據點得 1 分；擊倒敵人得到它的擊殺分；4 回合後比總分；全滅提前結束
  */
 #ifndef GAME_H
 #define GAME_H
@@ -32,9 +31,7 @@
 #define DICE_SIDES 20
 #define CHARGE_EXTRA_MOVE 2
 #define TURN_SECONDS 45 /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
-#define MAX_RAGE 6
 #define COUNTER_MOVE 1 /* 反擊時最多移動多少 */
-#define RAGE_ROLL 18 /* 綠皮擲出這個點數以上存 1 點怒氣 */
 
 typedef enum {
     TILE_PLAIN = 0,
@@ -97,11 +94,10 @@ typedef enum {
     SK_AIM,     /* 長弓手：瞄準（AIM） */
     SK_HEAL,    /* 牧師：治療（HEAL），也會解除感染 */
     SK_MARK,    /* 遊俠：標記（MARK） */
-    SK_COMMAND, /* 鐵衛隊長：號令，相鄰隊友下次攻擊門檻 −2 */
-    SK_ENGRAVE, /* 符文匠：刻印，相鄰隊友下次攻擊傷害 +3 */
+    SK_COMMAND, /* 鐵衛隊長：號令，相鄰隊友本回合下次攻擊門檻 −2、傷害 +2 */
     SK_WARCRY,  /* 戰酋：戰嚎，2 格內隊友本回合移動 +1（每回合一次） */
     SK_EXPLODE, /* 自爆哥布林：引爆，周圍 1 格（含斜角）所有單位受傷，自己陣亡 */
-    SK_FRENZY,  /* 薩滿：狂熱，全隊怒氣 +2（每回合一次） */
+    SK_FRENZY,  /* 薩滿：狂熱，2 格內隊友（含自己）本回合下次攻擊傷害 +2（每回合一次） */
     SK_SPREAD,  /* 疫病祭司：散播，2 格內敵人感染（每回合一次） */
     SK_DRAIN,   /* 屍蛆術士：汲取，射程內感染的敵人受傷，自己或相鄰隊友回等量的血 */
 } Skill;
@@ -164,10 +160,10 @@ typedef struct {
     int hp;        /* ≤ 0 表示陣亡 */
     int done;      /* 本回合行動過了 */
     int marked;    /* 被遊俠標記，到回合結束 */
-    int infected;  /* 感染：每次啟動開始時扣 1 血，治療才會解除 */
+    int infected;  /* 感染：受到的攻擊傷害 +2，治療才會解除 */
     int countered; /* 本回合反擊過了 */
-    int buff_need; /* 下次攻擊的門檻調整（號令 −2），用掉就歸零 */
-    int buff_dmg;  /* 下次攻擊的傷害加成（刻印 +3），用掉就歸零 */
+    int buff_need; /* 下次攻擊的門檻調整（號令 −2），用掉或回合結束就歸零 */
+    int buff_dmg;  /* 下次攻擊的傷害加成（號令、狂熱 +2），用掉或回合結束就歸零 */
     int move_bonus; /* 本回合移動加成（戰嚎） */
     int skill_used; /* 本回合用過「每回合一次」的技能 */
 } Unit;
@@ -183,7 +179,6 @@ typedef struct {
     int moved;       /* 啟動中隊員這次啟動移動過 */
     int aimed;       /* 啟動中的長弓手已經瞄準 */
     int shots, melees; /* 這次啟動已經射擊、近戰幾次 */
-    int rage[NUM_SEATS]; /* 綠皮的怒氣 */
     int score[NUM_SEATS];
     Unit units[NUM_UNITS];
     uint32_t last_seq; /* 最後套用的事件流水號 */
@@ -227,10 +222,9 @@ typedef struct {
     int target;                /* ATTACK / CHARGE / HEAL / MARK / SKILL 的對象（SKILL 沒有對象時 -1） */
     AttackKind kind;           /* ATTACK（CHARGE 一定是近戰） */
     int roll, roll2;           /* d20；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
-    int reroll;                /* 綠皮花怒氣重擲的那一顆，沒有就是 0 */
+    int reroll;                /* 綠皮怒氣（第一擊沒中）重擲的那一顆，沒有就是 0 */
     int need, hit, dmg;        /* 門檻、是否命中、傷害（已含所有加成與減免） */
     int splash;                /* 斧狂戰士波及的另一名敵人，沒有就是 -1 */
-    int rage;                  /* 攻擊或技能之後，攻擊方的怒氣（只有綠皮有意義） */
     int amount;                /* HEAL / SKILL：回復量或技能的數值 */
     int aux;                   /* SKILL：汲取時回血的隊員 */
     int round, score0, score1; /* ROUND：剛結束的回合與結算後的總分 */
@@ -274,7 +268,6 @@ int in_bounds(int x, int y);
 int unit_at(const GameState *g, int x, int y); /* 活著的單位編號，沒有就 -1 */
 int tile_free(const GameState *g, int x, int y);
 int tile_is_cover(const GameState *g, int x, int y);
-int is_injured(const GameState *g, int unit); /* 重傷而且會受影響（矮人不受影響） */
 int move_budget(const GameState *g, int unit); /* 這次移動最多花多少 */
 int move_cost(const GameState *g, int unit, int x, int y); /* 走不到回傳 -1 */
 int attack_limit(const GameState *g, int unit); /* 一次啟動射擊、近戰各幾次 */
