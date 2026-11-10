@@ -1122,58 +1122,139 @@ static float draw_wrapped(const char *str, float x, float y, float maxw, float s
 static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
 
 /* 單位卡：數值、能力說明、陣營特性、目前狀態 */
+/* 小標籤（圓角底色＋文字），回傳寬度 */
+static float chip(const char *str, float x, float y, int size, Color bg, Color fg)
+{
+    float w = text_w(str, size) + 12;
+    DrawRectangleRounded((Rectangle){x, y, w, size + 6.0f}, 0.5f, 6, bg);
+    text(str, x + 6, y + 2, size, fg);
+    return w;
+}
+
+/* 骰子的範圍，例如 1d6+3 → 「4~9」（字型沒有破折號） */
+static void dice_range(Dice d, char *out, size_t sz)
+{
+    snprintf(out, sz, "%d~%d", d.n + d.bonus, d.n * d.sides + d.bonus);
+}
+
+/* d20 擲 need 以上的機率 */
+static int need_pct(int need)
+{
+    int p = (21 - need) * 5;
+    return p < 0 ? 0 : p > 100 ? 100 : p;
+}
+
+#define CARD_H 262
+
+/* 單位卡：名稱與血條 → 四格數值 → 射擊／近戰 → 能力 → 目前狀態 → 陣營特性 */
 static void draw_unit_card(Session *s, int i, float x, float y, float w)
 {
     GameState *g = &s->g;
     const Unit *u = &g->units[i];
     const UnitStats *st = stats_of(u);
+    Color side = SEAT_COLOR[u->owner_seat];
     char buf[160];
-    float h0 = y;
-    DrawRectangleRounded((Rectangle){x - 8, y - 6, w + 12, 196}, 0.06f, 6, (Color){32, 36, 46, 255});
-    DrawRectangleRoundedLinesEx((Rectangle){x - 8, y - 6, w + 12, 196}, 0.06f, 6, 1.5f, SEAT_COLOR[u->owner_seat]);
+    const Color LABEL = {150, 158, 175, 255};
+    float y0 = y;
 
-    snprintf(buf, sizeof(buf), "%s%d %s", unit_glyph(u->type), i, st->label);
-    text(buf, x, y, 21, TEXT);
-    snprintf(buf, sizeof(buf), "血 %d／%d", unit_alive(u) ? u->hp : 0, st->max_hp);
-    text(buf, x + w - text_w(buf, 18), y + 2, 18, u->hp * 2 < st->max_hp ? (Color){240, 170, 40, 255} : TEXT);
-    y += 28;
+    DrawRectangleRounded((Rectangle){x - 8, y - 8, w + 16, CARD_H}, 0.05f, 6, (Color){30, 34, 44, 255});
+    DrawRectangleRoundedLinesEx((Rectangle){x - 8, y - 8, w + 16, CARD_H}, 0.05f, 6, 1.5f, side);
+    DrawRectangle((int)x - 8, (int)y - 2, 4, 30, side); /* 左邊的陣營色條 */
 
-    char shoot[48], melee[48];
-    if (st->range > 0)
-        snprintf(shoot, sizeof(shoot), "射擊 %d+ %dd%d%s", st->shoot_need, st->shoot_dmg.n, st->shoot_dmg.sides,
-                 st->shoot_dmg.bonus ? (st->shoot_dmg.bonus == 1 ? "+1" : st->shoot_dmg.bonus == 2 ? "+2" : "+3") : "");
-    else
-        snprintf(shoot, sizeof(shoot), "不能射擊");
-    if (st->melee_need > 0)
-        snprintf(melee, sizeof(melee), "近戰 %d+ %dd%d%s", st->melee_need, st->melee_dmg.n, st->melee_dmg.sides,
-                 st->melee_dmg.bonus ? (st->melee_dmg.bonus == 1 ? "+1" : st->melee_dmg.bonus == 2 ? "+2" : "+3") : "");
-    else
-        snprintf(melee, sizeof(melee), "不能近戰");
-    snprintf(buf, sizeof(buf), "移動 %d  射程 %d  控制 %d  擊殺 %d 分", st->move, st->range, st->ctrl, KILL_VALUE[u->type]);
-    text(buf, x, y, 16, (Color){200, 210, 230, 255});
-    y += 20;
-    snprintf(buf, sizeof(buf), "%s ｜ %s", shoot, melee);
-    text(buf, x, y, 16, (Color){200, 210, 230, 255});
+    /* 名稱、精英／雜兵 */
+    snprintf(buf, sizeof(buf), "%s%d  %s", unit_glyph(u->type), i, st->label);
+    text(buf, x + 2, y - 2, 22, TEXT);
+    const char *rank = st->ctrl >= 2 ? "精英" : st->ctrl == 1 ? "雜兵" : "消耗品";
+    chip(rank, x + w - text_w(rank, 14) - 12, y + 2, 14, Fade(side, 0.45f), TEXT);
+    y += 30;
+
+    /* 血條 */
+    int hp = unit_alive(u) ? u->hp : 0;
+    Rectangle bar = {x, y, w, 16};
+    DrawRectangleRounded(bar, 0.4f, 4, (Color){18, 20, 26, 255});
+    if (hp > 0) {
+        Rectangle fill = bar;
+        fill.width = w * (float)hp / (float)st->max_hp;
+        Color hc = hp * 3 > st->max_hp ? (Color){80, 200, 100, 255} : (Color){230, 150, 40, 255};
+        DrawRectangleRounded(fill, 0.4f, 4, hc);
+    }
+    snprintf(buf, sizeof(buf), unit_alive(u) ? "血量 %d / %d" : "陣亡（%d / %d）", hp, st->max_hp);
+    text(buf, x + w / 2 - text_w(buf, 14) / 2, y + 1, 14, WHITE);
     y += 24;
 
-    y += draw_wrapped(UNIT_DESC[u->type], x, y, w, 15, (Color){255, 220, 120, 255});
-    y += 2;
-    y += draw_wrapped(FACTION_DESC[g->faction[u->owner_seat]], x, y, w, 14, DIM);
+    /* 四格數值 */
+    const char *names[4] = {"移動", "射程", "控制值", "擊殺分"};
+    int vals[4] = {st->move, st->range, st->ctrl, KILL_VALUE[u->type]};
+    float bw = (w - 18) / 4;
+    for (int k = 0; k < 4; k++) {
+        float bx = x + k * (bw + 6);
+        DrawRectangleRounded((Rectangle){bx, y, bw, 44}, 0.15f, 4, (Color){42, 47, 60, 255});
+        if (k == 1 && st->range == 0)
+            snprintf(buf, sizeof(buf), "無");
+        else
+            snprintf(buf, sizeof(buf), "%d", vals[k]);
+        text(buf, bx + bw / 2 - text_w(buf, 22) / 2, y + 2, 22, TEXT);
+        text(names[k], bx + bw / 2 - text_w(names[k], 13) / 2, y + 26, 13, LABEL);
+    }
+    y += 52;
+
+    /* 射擊、近戰：擲幾以上命中（機率）、傷害範圍 */
+    char rng[16];
+    text("射擊", x, y, 16, LABEL);
+    if (st->range > 0) {
+        dice_range(st->shoot_dmg, rng, sizeof(rng));
+        snprintf(buf, sizeof(buf), "擲 %d+ 命中（%d%%，每遠 2 格 +1）  傷害 %s", st->shoot_need, need_pct(st->shoot_need), rng);
+        text(buf, x + 40, y, 16, TEXT);
+    } else {
+        text("不能射擊", x + 40, y, 16, DIM);
+    }
+    y += 21;
+    text("近戰", x, y, 16, LABEL);
+    if (st->melee_need > 0) {
+        dice_range(st->melee_dmg, rng, sizeof(rng));
+        snprintf(buf, sizeof(buf), "擲 %d+ 命中（%d%%）  傷害 %s", st->melee_need, need_pct(st->melee_need), rng);
+        text(buf, x + 40, y, 16, TEXT);
+    } else {
+        text("不能近戰", x + 40, y, 16, DIM);
+    }
+    y += 26;
+
+    /* 能力：UNIT_DESC 的格式是「名稱（種類）：說明」，拆開來畫成標籤＋說明 */
+    const char *desc = UNIT_DESC[u->type];
+    const char *lp = strstr(desc, "（"), *rp = lp ? strstr(lp, "）") : NULL, *colon = rp ? strstr(rp, "：") : NULL;
+    if (lp && rp && colon && lp > desc) {
+        char nm[48], kind[64];
+        snprintf(nm, sizeof(nm), "%.*s", (int)(lp - desc), desc);
+        snprintf(kind, sizeof(kind), "%.*s", (int)(rp - lp - strlen("（")), lp + strlen("（"));
+        int passive = strstr(kind, "被動") != NULL;
+        float cw = chip(nm, x, y, 16, passive ? (Color){70, 80, 110, 255} : (Color){150, 110, 30, 255}, WHITE);
+        text(kind, x + cw + 8, y + 3, 14, LABEL);
+        y += 26;
+        y += draw_wrapped(colon + strlen("："), x, y, w, 15, (Color){255, 225, 150, 255});
+    } else {
+        y += draw_wrapped(desc, x, y, w, 15, (Color){210, 210, 210, 255});
+    }
+    y += 6;
 
     /* 目前狀態 */
-    char st_line[96] = "";
+    float cx = x;
     if (!unit_alive(u))
-        strcat(st_line, "陣亡 ");
+        cx += chip("陣亡", cx, y, 14, (Color){90, 90, 90, 255}, WHITE) + 6;
     if (u->infected)
-        strcat(st_line, "感染 ");
+        cx += chip("感染：受到傷害 +2", cx, y, 14, (Color){60, 130, 60, 255}, WHITE) + 6;
     if (u->marked)
-        strcat(st_line, "被標記 ");
+        cx += chip("被標記", cx, y, 14, (Color){170, 90, 30, 255}, WHITE) + 6;
     if (u->buff_need || u->buff_dmg)
-        strcat(st_line, "下次攻擊強化 ");
-    if (u->done)
-        strcat(st_line, "已行動 ");
-    if (st_line[0])
-        text(st_line, x, h0 + 168, 15, (Color){255, 140, 120, 255});
+        cx += chip("下次攻擊強化", cx, y, 14, (Color){150, 110, 30, 255}, WHITE) + 6;
+    if (u->done && unit_alive(u))
+        cx += chip("已行動", cx, y, 14, (Color){70, 74, 86, 255}, TEXT) + 6;
+    if (cx > x)
+        y += 24;
+
+    /* 陣營特性放最下面，字小一點 */
+    float left = y0 + CARD_H - 14 - y;
+    if (left > 16)
+        draw_wrapped(FACTION_DESC[g->faction[u->owner_seat]], x, y, w, 13, DIM);
 }
 
 static void draw_panel(Session *s)
@@ -1200,26 +1281,41 @@ static void draw_panel(Session *s)
             snprintf(fh, sizeof(fh), "%s%s", FACTIONS[g->faction[seat]].label, seat == s->seat ? "（你）" : "");
             text(fh, x, y, 16, SEAT_COLOR[seat]);
             y += 19;
+            /* 兩欄：名稱和血量；已行動的變暗，感染、被標記用小字標出 */
+            int col = 0;
+            float cw = w / 2;
             for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
                 Unit *u = &g->units[i];
                 if (!u->present)
                     continue; /* 人少的陣營後面是空位 */
                 const UnitStats *st = &UNIT_STATS[u->type];
-                Rectangle row = {x, y, w, 17};
+                float rx = x + col * cw;
+                Rectangle row = {rx, y, cw - 4, 18};
                 if (CheckCollisionPointRec(mp, row)) {
                     panel_hover = i;
                     DrawRectangleRec(row, (Color){50, 56, 70, 255});
                 }
-                if (unit_alive(u))
-                    snprintf(buf, sizeof(buf), "%s%d %s  血 %d/%d%s%s%s", unit_glyph(u->type), i, st->label, u->hp,
-                             st->max_hp, u->infected ? "  感染" : "", u->marked ? "  被標記" : "",
-                             u->done ? "  已動" : "");
+                int alive = unit_alive(u);
+                if (alive)
+                    snprintf(buf, sizeof(buf), "%s%d %s %d/%d", unit_glyph(u->type), i, st->label, u->hp, st->max_hp);
                 else
-                    snprintf(buf, sizeof(buf), "%s%d %s  陣亡", unit_glyph(u->type), i, st->label);
-                DrawRectangle((int)x, (int)y + 4, 9, 9, SEAT_COLOR[seat]);
-                text(buf, x + 14, y, 15, unit_alive(u) ? TEXT : DIM);
-                y += 17;
+                    snprintf(buf, sizeof(buf), "%s%d %s 陣亡", unit_glyph(u->type), i, st->label);
+                DrawRectangle((int)rx, (int)y + 5, 8, 8, alive ? SEAT_COLOR[seat] : (Color){80, 80, 80, 255});
+                text(buf, rx + 12, y, 15, !alive ? (Color){95, 98, 108, 255} : u->done ? DIM : TEXT);
+                float tx = rx + 12 + text_w(buf, 15) + 4;
+                if (alive && u->infected) {
+                    text("感", tx, y, 14, (Color){110, 220, 110, 255});
+                    tx += text_w("感", 14) + 2;
+                }
+                if (alive && u->marked)
+                    text("標", tx, y, 14, (Color){255, 160, 60, 255});
+                if (++col == 2) {
+                    col = 0;
+                    y += 18;
+                }
             }
+            if (col)
+                y += 18;
             y += 4;
         }
 
@@ -1231,13 +1327,13 @@ static void draw_panel(Session *s)
             card = pick_pending;
         if (card < 0)
             card = g->active_unit;
-        y += 8;
+        y += 12;
         if (card >= 0 && g->units[card].present) {
             draw_unit_card(s, card, x + 8, y, w - 16);
         } else {
             text("把滑鼠移到單位上，看它的數值與能力", x, y + 4, 15, DIM);
         }
-        y += 200;
+        y += CARD_H + 2;
         if (g->active_unit >= 0) {
             snprintf(buf, sizeof(buf), "啟動中：%s%d %s，剩 %d 點%s", unit_glyph(g->units[g->active_unit].type),
                      g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->ap,
