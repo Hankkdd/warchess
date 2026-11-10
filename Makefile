@@ -16,26 +16,45 @@ TEST_OBJ   := $(BUILD)/server/match.o $(BUILD)/client/bot.o $(BUILD)/tests/test_
 NET_TEST_OBJ := $(BUILD)/client/bot.o $(BUILD)/tests/spawn.o $(BUILD)/tests/test_server.o
 CLI_TEST_OBJ := $(CLIENT_CORE) $(BUILD)/tests/spawn.o $(BUILD)/tests/test_client.o
 
-# RAYLIB=1 時 client 連 raylib、開圖形視窗；否則只有文字模式。
-# raylib 裝在系統（有 raylib.pc）就用 pkg-config；不然用 RAYLIB_DIR 指到自己編的 raylib/src。
-ifeq ($(RAYLIB),1)
+# 圖形版 client（bin/client_gui）要有 raylib：
+#   - 有 third_party/raylib-src/src/libraylib.a（自己編的）就自動用它
+#   - 或系統裝了 raylib（有 raylib.pc）時用 make RAYLIB=1
+#   - 或用 RAYLIB_DIR 指到別的 raylib/src
+# 文字版 bin/client 永遠會編，不需要 raylib。
+LOCAL_RAYLIB := third_party/raylib-src/src
+ifneq ($(wildcard $(LOCAL_RAYLIB)/libraylib.a),)
+RAYLIB_DIR ?= $(LOCAL_RAYLIB)
+endif
 ifdef RAYLIB_DIR
-CLIENT_CFLAGS := -DUSE_RAYLIB -I$(RAYLIB_DIR) $(RAYLIB_EXTRA_CFLAGS)
-CLIENT_LIBS   := $(RAYLIB_DIR)/libraylib.a -lGL -lm -ldl -lrt -lX11 $(RAYLIB_EXTRA_LIBS)
-else
-CLIENT_CFLAGS := -DUSE_RAYLIB $(shell pkg-config --cflags raylib)
-CLIENT_LIBS   := $(shell pkg-config --libs raylib) -lm
+RAYLIB := 1
+GUI_CFLAGS := -I$(RAYLIB_DIR)
+GUI_LIBS   := $(RAYLIB_DIR)/libraylib.a -lGL -lm -ldl -lrt -lX11
+# third_party/lib 放指向系統 libGL／libX11 的連結（沒裝 -dev 套件時用），見 README
+ifneq ($(wildcard third_party/lib),)
+GUI_LIBS   += -Lthird_party/lib
 endif
-CLIENT_OBJ += $(BUILD)/client/gui.o
+else ifeq ($(RAYLIB),1)
+GUI_CFLAGS := $(shell pkg-config --cflags raylib)
+GUI_LIBS   := $(shell pkg-config --libs raylib) -lm
 endif
+GUI_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/gui.o $(BUILD)/client/main_gui.o
 
 .PHONY: all test asan tsan clean
 
+ifeq ($(RAYLIB),1)
+all: $(BIN)/server $(BIN)/client $(BIN)/client_gui
+else
 all: $(BIN)/server $(BIN)/client
+endif
 
-$(BUILD)/client/%.o: client/%.c
+# 圖形版另外編一份 main（-DUSE_RAYLIB），跟文字版的 main.o 分開，切換時不會用到舊的
+$(BUILD)/client/main_gui.o: client/main.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(REQ_CFLAGS) -DUSE_RAYLIB $(GUI_CFLAGS) -c $< -o $@
+
+$(BUILD)/client/gui.o: client/gui.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -45,9 +64,13 @@ $(BIN)/server: $(COMMON_OBJ) $(SERVER_OBJ)
 	@mkdir -p $(BIN)
 	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS)
 
+$(BIN)/client_gui: $(COMMON_OBJ) $(GUI_OBJ)
+	@mkdir -p $(BIN)
+	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS) $(GUI_LIBS)
+
 $(BIN)/client: $(COMMON_OBJ) $(CLIENT_OBJ)
 	@mkdir -p $(BIN)
-	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS) $(CLIENT_LIBS)
+	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS)
 
 $(BIN)/test_game: $(COMMON_OBJ) $(TEST_OBJ)
 	@mkdir -p $(BIN)
@@ -84,4 +107,4 @@ tsan:
 clean:
 	rm -rf $(BUILD) $(BIN)
 
--include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d)
+-include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/main_gui.d

@@ -17,11 +17,10 @@
 都在專案根目錄下執行（程式用相對路徑讀 `maps/`）。
 
 ```bash
-make          # 產生 bin/server、bin/client
+make          # 產生 bin/server、bin/client（文字版）；有 raylib 時再加 bin/client_gui
 make test     # 單元測試（500 場模擬對戰）＋整合測試（啟動 server，20 場網路對戰與驗收情境）
 make asan     # 開 AddressSanitizer／UBSan 跑測試
 make tsan     # 開 ThreadSanitizer 檢查 server 的 race condition
-make RAYLIB=1 # client 連 raylib（需要先裝好）
 ```
 
 整合測試的 server log 寫在 `build/test_server.log`。
@@ -40,19 +39,43 @@ nc 127.0.0.1 9527
 
 ## Client
 
+圖形版是 `bin/client_gui`，文字版是 `bin/client`，參數相同：
+
 ```bash
+./bin/client_gui -n Alice             # 圖形介面
 ./bin/client -n Alice                 # 文字模式，輸入 help 看指令
-./bin/client -n Bob -j 1 -b           # 加入房間 1，bot 自動下
 ```
 
-一個人測試時，可以開一個自己玩的 client，再開一個 bot 當對手：
+一個人測試時，開一個自己玩的 client，再開一個 bot 當對手：
 
 ```bash
-./bin/client -n Me -c                 # 自動開房（房號會顯示在狀態列）
-./bin/client -n Bot -j 1 -b -d 500    # bot 加入，每步間隔 0.5 秒
+./bin/client_gui -n Me -c             # 自動開房（房號會顯示在畫面上）
+./bin/client -n Bot -j 1 -b -d 500    # bot 加入房間 1，每步間隔 0.5 秒
 ```
 
-圖形介面要先有 raylib，再用 `make RAYLIB=1` 編譯。raylib 裝在系統裡就會自動找到；如果是自己編的，用 `RAYLIB_DIR=…/raylib/src` 指過去。中文字型預設用 `DroidSansFallbackFull.ttf`，找不到就用 `-f` 指定一個 `.ttf`（raylib 不支援 `.ttc`）。
+圖形版操作：點自己的隊員啟動，點綠色格子移動，點紅框的敵人射擊（框上的百分比是命中率），按 E 或「結束行動」結束這名隊員的行動。
+
+### 編 raylib
+
+raylib 只用來畫圖，網路與 thread 都是自己用 C 寫的（專題規定）。raylib 不進 git，每台機器要自己編一次，放在 `third_party/raylib-src`，`make` 偵測到就會順便編出 `bin/client_gui`。
+
+有 sudo 的機器（例如自己的 WSL）：
+
+```bash
+sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+```
+
+```bash
+git clone --depth 1 --branch 5.5 https://github.com/raysan5/raylib.git third_party/raylib-src
+```
+
+```bash
+make -C third_party/raylib-src/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STATIC
+```
+
+沒有 sudo 的機器：用 `apt-get download` 把上面那些 -dev 套件抓下來，用 `dpkg-deb -x` 解到 `third_party/sysroot`，編 raylib 時加上 `CUSTOM_CFLAGS="-I$PWD/third_party/sysroot/usr/include"`；再建 `third_party/lib/libGL.so`、`libX11.so` 兩個連結，指到系統的 `libGL.so.1`、`libX11.so.6`。
+
+中文字型預設用 `DroidSansFallbackFull.ttf`，英數字用 DejaVu Sans；找不到中文字型時用 `-f` 指定一個 `.ttf`（raylib 不支援 `.ttc`），WSL 可以用 `/mnt/c/Windows/Fonts/kaiu.ttf`。
 
 ## PoC 規則
 

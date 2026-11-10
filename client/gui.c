@@ -18,7 +18,7 @@
 #define BOARD_Y 64
 #define PANEL_X (BOARD_X + MAP_W * TILE + 24)
 #define WIN_W (PANEL_X + 340)
-#define WIN_H (BOARD_Y + MAP_H * TILE + 24)
+#define WIN_H (BOARD_Y + MAP_H * TILE + 40)
 
 static const Color BG = {24, 26, 32, 255};
 static const Color PLAIN = {214, 206, 180, 255};
@@ -30,23 +30,33 @@ static const Color SHOOT_HINT = {255, 70, 70, 255};
 static const Color TEXT = {235, 235, 235, 255};
 static const Color DIM = {150, 150, 160, 255};
 
-/* ---- 中文字型：用到哪些字就載入哪些字 ----
- * raylib 只會畫載入時指定的字，所以每次畫字前先記下沒看過的字，
- * 這一幀結束後如果有新字就重新載入字型。第一次出現的字只會缺一幀。 */
+/* ---- 字型 ----
+ * 中文字型（例如 DroidSansFallbackFull）常常沒有英數字，所以用兩個字型：
+ * 英數字與符號用西文字型，其他（中文、全形標點）用中文字型，畫字時逐字挑。
+ * raylib 只會畫載入時指定的字，所以中文字型採「用到才載入」：畫字前先記下沒看過的字，
+ * 這一幀結束後如果有新字就重新載入。第一次出現的字只會缺一幀。 */
 
 #define MAX_GLYPHS 4096
-static Font font;
-static int font_ok = 0;
+#define FONT_PX 40 /* 載入時的大小，畫的時候再縮放 */
+static Font cjk, latin;
+static int cjk_ok = 0, latin_ok = 0;
 static int glyphs[MAX_GLYPHS];
 static int glyph_n = 0;
 static int glyph_dirty = 0;
-static char font_file[512];
+static char cjk_file[512];
+
+static int is_latin(int cp)
+{
+    return cp < 0x2E80; /* CJK 部首與之後的區段才交給中文字型 */
+}
 
 static void note_glyphs(const char *s)
 {
     int n = 0;
     int *cps = LoadCodepoints(s, &n);
     for (int i = 0; i < n; i++) {
+        if (is_latin(cps[i]))
+            continue;
         int found = 0;
         for (int j = 0; j < glyph_n && !found; j++)
             found = glyphs[j] == cps[i];
@@ -60,47 +70,103 @@ static void note_glyphs(const char *s)
 
 static void reload_font(void)
 {
-    if (!glyph_dirty || !font_file[0])
+    if (!glyph_dirty || !cjk_file[0])
         return;
-    if (font_ok)
-        UnloadFont(font);
-    font = LoadFontEx(font_file, 40, glyphs, glyph_n);
-    SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
-    font_ok = font.glyphCount > 0;
+    if (cjk_ok)
+        UnloadFont(cjk);
+    cjk = LoadFontEx(cjk_file, FONT_PX, glyphs, glyph_n);
+    SetTextureFilter(cjk.texture, TEXTURE_FILTER_BILINEAR);
+    cjk_ok = cjk.glyphCount > 0;
     glyph_dirty = 0;
+}
+
+/* 逐字畫（draw = 0 時只量寬度），回傳總寬度 */
+static float run_text(const char *s, float x, float y, float size, Color c, int draw)
+{
+    note_glyphs(s);
+    int n = 0;
+    int *cps = LoadCodepoints(s, &n);
+    float pen = 0;
+    for (int i = 0; i < n; i++) {
+        int cp = cps[i];
+        Font *f = is_latin(cp) ? (latin_ok ? &latin : NULL) : (cjk_ok ? &cjk : NULL);
+        if (!f)
+            f = latin_ok ? &latin : cjk_ok ? &cjk : NULL;
+        if (!f) { /* 兩個字型都沒有：退回 raylib 內建字型（只有 ASCII） */
+            char one[2] = {(char)(cp < 128 ? cp : '?'), 0};
+            if (draw)
+                DrawText(one, (int)(x + pen), (int)y, (int)size, c);
+            pen += (float)MeasureText(one, (int)size) + 1;
+            continue;
+        }
+        float scale = size / (float)f->baseSize;
+        /* 還沒載入的字 raylib 會拿別的字代替，這一幀先空著，下一幀重新載入後就對了 */
+        int loaded = f->glyphs[GetGlyphIndex(*f, cp)].value == cp;
+        if (draw && cp != ' ' && loaded)
+            DrawTextCodepoint(*f, cp, (Vector2){x + pen, y}, size, c);
+        if (!loaded) {
+            pen += size * 0.9f + 1;
+            continue;
+        }
+        GlyphInfo gi = GetGlyphInfo(*f, cp);
+        float adv = gi.advanceX ? (float)gi.advanceX : GetGlyphAtlasRec(*f, cp).width;
+        pen += adv * scale + 1;
+    }
+    UnloadCodepoints(cps);
+    return pen;
 }
 
 static void text(const char *s, float x, float y, float size, Color c)
 {
-    note_glyphs(s);
-    if (font_ok)
-        DrawTextEx(font, s, (Vector2){x, y}, size, 1, c);
-    else
-        DrawText(s, (int)x, (int)y, (int)size, c);
+    run_text(s, x, y, size, c, 1);
 }
 
 static float text_w(const char *s, float size)
 {
-    note_glyphs(s);
-    return font_ok ? MeasureTextEx(font, s, size, 1).x : (float)MeasureText(s, (int)size);
+    return run_text(s, 0, 0, size, WHITE, 0);
 }
 
-static void find_font(const char *want)
+static const char *first_existing(const char *const *list, size_t n)
 {
-    const char *candidates[] = {
-        want,
+    for (size_t i = 0; i < n; i++)
+        if (list[i] && FileExists(list[i]))
+            return list[i];
+    return NULL;
+}
+
+static void load_fonts(const char *want_cjk)
+{
+    const char *cjk_list[] = {
+        want_cjk,
+        "assets/font_cjk.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf",
         "/mnt/c/Windows/Fonts/kaiu.ttf", /* WSL：Windows 的標楷體 */
-        "assets/font.ttf",
     };
-    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
-        if (candidates[i] && FileExists(candidates[i])) {
-            snprintf(font_file, sizeof(font_file), "%s", candidates[i]);
-            return;
-        }
+    const char *latin_list[] = {
+        "assets/font_latin.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/mnt/c/Windows/Fonts/arial.ttf",
+    };
+    const char *c = first_existing(cjk_list, sizeof(cjk_list) / sizeof(cjk_list[0]));
+    const char *l = first_existing(latin_list, sizeof(latin_list) / sizeof(latin_list[0]));
+
+    if (c)
+        snprintf(cjk_file, sizeof(cjk_file), "%s", c);
+    else
+        fprintf(stderr, "找不到中文字型，中文會顯示成問號；用 -f 指定一個 .ttf\n");
+
+    if (l) {
+        int cps[128], k = 0;
+        for (int i = 32; i < 127; i++)
+            cps[k++] = i;
+        cps[k++] = 0xB7;   /* · */
+        cps[k++] = 0x2026; /* … */
+        latin = LoadFontEx(l, FONT_PX, cps, k);
+        SetTextureFilter(latin.texture, TEXTURE_FILTER_BILINEAR);
+        latin_ok = latin.glyphCount > 0;
     }
-    fprintf(stderr, "找不到中文字型，中文會顯示成問號；用 -f 指定一個 .ttf\n");
 }
 
 /* ---- 小元件 ---- */
@@ -248,14 +314,14 @@ static void draw_panel(Session *s)
             text(buf, x, y, 20, (Color){255, 220, 80, 255});
         }
         y += 30;
-        for (int i = 0; i < s->log_n && i < 6; i++) {
+        for (int i = 0; i < s->log_n && i < 5; i++) {
             text(s->log[i], x, y, 17, i == 0 ? TEXT : DIM);
             y += 21;
         }
     }
 
     /* 狀態列 */
-    text(s->status, BOARD_X, WIN_H - 22, 18, (Color){250, 210, 120, 255});
+    text(s->status, BOARD_X, WIN_H - 28, 20, (Color){250, 210, 120, 255});
 }
 
 /* ---- 各階段的操作 ---- */
@@ -306,7 +372,7 @@ static void room_ui(Session *s)
 static void play_input(Session *s)
 {
     GameState *g = &s->g;
-    float bx = PANEL_X, by = WIN_H - 120;
+    float bx = PANEL_X, by = BOARD_Y + MAP_H * TILE - 44;
     if (button("結束行動 (E)", (Rectangle){bx, by, 200, 44}, session_can_act(s)) ||
         (session_can_act(s) && IsKeyPressed(KEY_E)))
         session_end(s);
@@ -347,17 +413,19 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
     SetTraceLogLevel(LOG_WARNING);
     InitWindow(WIN_W, WIN_H, "warchess");
     SetTargetFPS(60);
-    find_font(font_path);
-    /* 先把固定會用到的字載進來，少一點第一幀的問號 */
-    note_glyphs("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ :/()[]%.,-·…，：（）");
+    load_fonts(font_path);
+    /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
+    note_glyphs("戰棋第回合比分輪到你對手行動中局結束房間席位藍紅突擊狙血射程已動陣亡啟剩點開始移射命沒結束，：（）");
     reload_font();
 
     Session *s = &a->s;
-    int frames_playing = 0;
+    int frames_playing = 0, frames_total = 0;
     int shot_done = 0;
+    int shot_wait = -1; /* 條件成立後再等幾幀才拍，讓新出現的字先載入 */
 
     while (!WindowShouldClose() && !a->quit) {
         app_pump(a);
+        frames_total++;
         if (s->phase == PH_PLAYING)
             frames_playing++;
 
@@ -390,7 +458,14 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
         reload_font();
 
         /* 測試用截圖：開戰一段時間後或對局結束時，存檔就結束 */
-        if (shot_path && !shot_done && (frames_playing >= 150 || s->phase == PH_OVER)) {
+        /* 一直沒開戰（例如只想拍大廳或房間）就在 4 秒時拍 */
+        if (shot_path && !shot_done &&
+            (frames_playing >= 150 || s->phase == PH_OVER || (frames_playing == 0 && frames_total >= 240)) &&
+            shot_wait < 0)
+            shot_wait = 10;
+        if (shot_wait > 0)
+            shot_wait--;
+        if (shot_path && !shot_done && shot_wait == 0) {
             Image img = LoadImageFromScreen();
             ExportImage(img, shot_path);
             UnloadImage(img);
@@ -399,8 +474,10 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
         }
     }
 
-    if (font_ok)
-        UnloadFont(font);
+    if (cjk_ok)
+        UnloadFont(cjk);
+    if (latin_ok)
+        UnloadFont(latin);
     CloseWindow();
     return s->phase == PH_CLOSED ? 1 : 0;
 }

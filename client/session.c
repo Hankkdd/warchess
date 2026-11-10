@@ -108,6 +108,18 @@ static const char *unit_label(const GameState *g, int id)
     return buf[k];
 }
 
+static const char *over_text(const Session *s, const Event *e)
+{
+    int i_won = e->winner_seat == s->seat;
+    switch (e->reason) {
+    case OVER_WIPEOUT:    return i_won ? "敵方全滅" : "我方全滅";
+    case OVER_ROUNDS:     return "打滿回合比分數";
+    case OVER_SURRENDER:  return i_won ? "對手投降" : "你投降了";
+    case OVER_DISCONNECT: return i_won ? "對手斷線" : "連線中斷";
+    }
+    return "";
+}
+
 static void describe_event(Session *s, const Event *e)
 {
     const GameState *g = &s->g;
@@ -132,10 +144,9 @@ static void describe_event(Session *s, const Event *e)
         break;
     case EV_GAME_OVER:
         if (e->winner_seat < 0)
-            add_log(s, "對局結束：平手（%s）", over_reason_name(e->reason));
+            add_log(s, "對局結束：平手（%s）", over_text(s, e));
         else
-            add_log(s, "對局結束：%s（%s）", e->winner_seat == s->seat ? "你贏了" : "你輸了",
-                    over_reason_name(e->reason));
+            add_log(s, "對局結束：%s（%s）", e->winner_seat == s->seat ? "你贏了" : "你輸了", over_text(s, e));
         break;
     }
 }
@@ -195,7 +206,7 @@ void session_handle_line(Session *s, const char *line)
         set_status(s, "對手 %s 進房了，按準備開戰", m.name);
         break;
     case SM_PLAYER_LEFT:
-        add_log(s, "%s 離開了（%s）", m.name, m.reason);
+        add_log(s, "%s %s", m.name, strcmp(m.reason, "disconnect") == 0 ? "斷線了" : "離開了");
         s->opponent[0] = '\0';
         if (s->phase == PH_ROOM) {
             s->ready_sent = 0;
