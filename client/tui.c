@@ -143,9 +143,19 @@ int tui_run(App *a)
         if (r > 0) {
             ssize_t n = read(STDIN_FILENO, buf + len, sizeof(buf) - 1 - len);
             if (n <= 0) {
-                stdin_open = 0; /* stdin 關了（例如被導向檔案讀完）還是繼續跑，讓 bot 下完 */
-                if (!a->bot)
+                /* Ctrl+D（或導向的檔案讀完）。bot 模式繼續跑讓它下完；
+                 * 否則先送 LEAVE 讓 server 立刻知道（對局中算投降），不要只靠斷線偵測 */
+                stdin_open = 0;
+                if (!a->bot) {
+                    Phase p = a->s.phase;
+                    if (p == PH_ROOM || p == PH_PLAYING || p == PH_OVER) {
+                        session_leave(&a->s);
+                        printf("\n收到 Ctrl+D：%s，結束程式\n", p == PH_PLAYING ? "已投降" : "已離開房間");
+                    } else {
+                        printf("\n收到 Ctrl+D，結束程式\n");
+                    }
                     a->quit = 1;
+                }
             } else {
                 len += (size_t)n;
                 buf[len] = '\0';
