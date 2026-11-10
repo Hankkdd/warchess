@@ -38,7 +38,7 @@ static const Color TILE_COLOR[TILE_TYPE_COUNT] = {
     [TILE_MOUNTAIN] = {150, 130, 110, 255},
     [TILE_RIVER] = {80, 140, 200, 255},
 };
-static const Color SEAT_COLOR[NUM_SEATS] = {{52, 120, 220, 255}, {38, 168, 88, 255}}; /* 藍隊、綠隊 */
+static const Color SEAT_COLOR[NUM_SEATS] = {{52, 120, 220, 255}, {214, 64, 64, 255}};
 static const Color SHOOT_HINT = {255, 70, 70, 255};
 static const Color HEAL_HINT = {90, 230, 120, 255};
 static const Color MARK_HINT = {255, 210, 60, 255};
@@ -1166,7 +1166,7 @@ static void draw_overlay2d(Session *s)
         float w = text_w(label, 16);
         if (i != hov) { /* 滑鼠指著的那名最後才畫，顯示完整名稱 */
             DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
-            text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 225, 160, 255} /* 對手：淡黃 */);
+            text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
         } else {
             hov_p = p;
         }
@@ -1450,7 +1450,7 @@ static void draw_top_bar(Session *s)
             snprintf(sub, sizeof(sub), "%s", nm);
         else
             snprintf(sub, sizeof(sub), "%s · 本回合 +%d", nm, held[seat]); /* 照現在的站位會佔幾個據點 */
-        /* 藍方分數靠右、綠方靠左，兩個大數字面對面 */
+        /* 藍方分數靠右、紅方靠左，兩個大數字面對面 */
         if (seat == 0) {
             text(sc, bx + bw - sw - 12, by + 4, 40, WHITE);
             text(sub, bx + 10, by + 30, 15, (Color){210, 220, 240, 255});
@@ -1686,7 +1686,7 @@ static void draw_panel(Session *s)
     text(buf, x, y, 22, TEXT);
     y += 30;
     if (s->room_id > 0) {
-        snprintf(buf, sizeof(buf), "房間 %d · 席位 %d（%s）· 對手 %s", s->room_id, s->seat, s->seat == 0 ? "藍" : "綠",
+        snprintf(buf, sizeof(buf), "房間 %d · 席位 %d（%s）· 對手 %s", s->room_id, s->seat, s->seat == 0 ? "藍" : "紅",
                  s->opponent[0] ? s->opponent : "（等待中）");
         text(buf, x, y, 16, DIM);
         y += 24;
@@ -2111,7 +2111,7 @@ static void draw_gallery(void)
     for (int t = 0; t < UNIT_TYPE_COUNT; t++)
         if (vox_has((UnitType)t) || sprites_has((UnitType)t))
             types[n++] = t;
-    text("模型展示：前排藍隊、後排綠隊，自動旋轉", 24, 18, 24, TEXT);
+    text("模型展示：前排藍隊、後排紅隊，自動旋轉", 24, 18, 24, TEXT);
     if (n == 0)
         return;
     float spacing = 1.25f;

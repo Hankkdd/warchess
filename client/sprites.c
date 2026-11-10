@@ -10,6 +10,8 @@
 static const char *DIR_NAME[8] = {"south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"};
 
 static const char *SPRITE_DIR[UNIT_TYPE_COUNT] = {
+    [U_GS_WARBOSS] = "gs_warboss", [U_GS_AXE] = "gs_axe", [U_GS_TROLL] = "gs_troll",
+    [U_GS_GOBLIN] = "gs_goblin", [U_GS_SPEAR] = "gs_spear", [U_GS_SHAMAN] = "gs_shaman",
     [U_PL_HULK] = "pl_hulk", [U_PL_PRIEST] = "pl_priest", [U_PL_BANNER] = "pl_banner",
     [U_PL_ASSASSIN] = "pl_assassin", [U_PL_ARCHER] = "pl_archer", [U_PL_LEECH] = "pl_leech",
     [U_SWORDSMAN] = "kg_swordsman", [U_LONGBOW] = "kg_longbow", [U_PRIEST] = "kg_priest", [U_RANGER] = "kg_ranger",
@@ -127,6 +129,12 @@ float sprites_height(UnitType t)
         return 0.74f; /* 矮人比較矮 */
     case U_PL_HULK:
         return 1.05f; /* 腫脹的大殭屍 */
+    case U_GS_WARBOSS:
+        return 1.0f;
+    case U_GS_TROLL:
+        return 1.15f;
+    case U_GS_GOBLIN:
+        return 0.52f;
     case U_PL_BANNER:
         return 0.8f;
     default:
