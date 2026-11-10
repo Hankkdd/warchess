@@ -306,6 +306,9 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
 static Camera3D cam;
 static float yaw_cur = 0, yaw_target = 0;
 static float pitch_cur = CAM_PITCH, pitch_target = CAM_PITCH; /* ↑／↓ 調整俯角，越大越接近正上方 */
+#define ZOOM0 1.2f /* 預設比整張地圖剛好放進畫面再放大 20% */
+static float zoom_cur = ZOOM0, zoom_target = ZOOM0; /* 滾輪縮放 */
+static float pan_x = 0, pan_z = 0;                  /* 右鍵拖曳平移（看的中心點離地圖中心多遠） */
 static int yaw_for_seat = -1;
 static float disp_x[NUM_UNITS], disp_z[NUM_UNITS]; /* 畫面上的位置，平滑追上實際位置 */
 static int disp_ready = 0;
@@ -343,13 +346,40 @@ static void update_camera(Session *s, float dt)
     yaw_cur += (yaw_target - yaw_cur) * fminf(1.0f, dt * 8);
     pitch_cur += (pitch_target - pitch_cur) * fminf(1.0f, dt * 8);
 
-    Vector3 center = {MAP_W / 2.0f, 0, MAP_H / 2.0f};
+    /* 縮放與平移：只在滑鼠在棋盤上時才吃滾輪和右鍵 */
+    Vector2 m = GetMousePosition();
+    int on_board = m.x >= BOARD_X && m.y >= BOARD_Y && m.x < BOARD_X + VIEW_W && m.y < BOARD_Y + VIEW_H;
+    float wheel = on_board ? GetMouseWheelMove() : 0;
+    if (wheel != 0)
+        zoom_target *= powf(1.12f, wheel);
+    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))
+        zoom_target *= 1.2f;
+    if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT))
+        zoom_target /= 1.2f;
+    zoom_target = fminf(2.5f, fmaxf(0.8f, zoom_target));
+    zoom_cur += (zoom_target - zoom_cur) * fminf(1.0f, dt * 10);
     float yr = yaw_cur * DEG2RAD, pr = pitch_cur * DEG2RAD, dist = 30;
+    if (on_board && (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE))) {
+        Vector2 d = GetMouseDelta();
+        float wpp = CAM_FOVY / zoom_cur / VIEW_H; /* 畫面上一個像素是多少世界單位 */
+        /* 地面上的「畫面右方」和「畫面上方」；往上拖時地面看起來被壓扁，要除以 sin(俯角) */
+        float rx = cosf(yr), rz = -sinf(yr), fx = -sinf(yr), fz = -cosf(yr);
+        pan_x -= (d.x * rx - d.y * fx / sinf(pr)) * wpp;
+        pan_z -= (d.x * rz - d.y * fz / sinf(pr)) * wpp;
+    }
+    if (IsKeyPressed(KEY_R)) { /* 重設視角 */
+        zoom_target = ZOOM0;
+        pan_x = pan_z = 0;
+    }
+    pan_x = fminf(MAP_W / 2.0f, fmaxf(-MAP_W / 2.0f, pan_x));
+    pan_z = fminf(MAP_H / 2.0f, fmaxf(-MAP_H / 2.0f, pan_z));
+
+    Vector3 center = {MAP_W / 2.0f + pan_x, 0, MAP_H / 2.0f + pan_z};
     cam.position = (Vector3){center.x + sinf(yr) * cosf(pr) * dist, sinf(pr) * dist,
                              center.z + cosf(yr) * cosf(pr) * dist};
     cam.target = center;
     cam.up = (Vector3){0, 1, 0};
-    cam.fovy = CAM_FOVY;
+    cam.fovy = CAM_FOVY / zoom_cur;
     cam.projection = CAMERA_ORTHOGRAPHIC;
 }
 
@@ -1099,10 +1129,14 @@ static void draw_objective_tip(Session *s)
     text(rule, x + 12, y + 108, 15, DIM);
 }
 
+static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
+
 static void draw_overlay2d(Session *s)
 {
     GameState *g = &s->g;
     draw_objective_badges(g);
+    int hov = panel_hover >= 0 ? panel_hover : hover_x >= 0 ? unit_at(g, hover_x, hover_y) : -1;
+    Vector2 hov_p = {-1000, -1000};
     for (int i = 0; i < NUM_UNITS; i++) {
         Unit *u = &g->units[i];
         if (!unit_alive(u))
@@ -1115,8 +1149,12 @@ static void draw_overlay2d(Session *s)
         char label[16];
         snprintf(label, sizeof(label), "%s%d", unit_glyph(u->type), i);
         float w = text_w(label, 16);
-        DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
-        text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
+        if (i != hov) { /* 滑鼠指著的那名最後才畫，顯示完整名稱 */
+            DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
+            text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
+        } else {
+            hov_p = p;
+        }
         if (can_pick(s, i) && pick_pending < 0) { /* 頭上跳動的箭頭（選取後就不畫，比較清楚） */
             float bob = 4 * sinf((float)GetTime() * 6);
             Vector2 tip = {p.x, p.y - 26 + bob};
@@ -1138,6 +1176,18 @@ static void draw_overlay2d(Session *s)
             DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 20}, 0.4f, 4, Fade(BLACK, 0.6f));
             text(pct, p.x - pw / 2, p.y + 9, 18, hc);
         }
+    }
+    if (hov >= 0 && unit_alive(&g->units[hov]) && hov_p.x > -1000) {
+        /* 完整名稱、血量，用大一點的牌子蓋在最上面 */
+        const Unit *u = &g->units[hov];
+        char full[64];
+        snprintf(full, sizeof(full), "%s%d %s  %d/%d", unit_glyph(u->type), hov, UNIT_STATS[u->type].label, u->hp,
+                 UNIT_STATS[u->type].max_hp);
+        float w = text_w(full, 18);
+        Rectangle r = {hov_p.x - w / 2 - 8, hov_p.y - 26, w + 16, 24};
+        DrawRectangleRounded(r, 0.4f, 6, Fade(BLACK, 0.85f));
+        DrawRectangleRoundedLinesEx(r, 0.4f, 6, 1.5f, SEAT_COLOR[u->owner_seat]);
+        text(full, hov_p.x - w / 2, hov_p.y - 23, 18, WHITE);
     }
 }
 
@@ -1335,7 +1385,7 @@ static void draw_board(Session *s, int flash)
     draw_dice_panel(s);
     draw_round_banner(s);
     draw_objective_tip(s);
-    text("← → 旋轉視角    ↑ ↓ 調整俯角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
+    text("← → 旋轉  ↑ ↓ 俯角  滾輪縮放  右鍵拖曳平移  R 重設", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
 /* 照現在的站位，這回合結束時各方會佔幾個據點 */
@@ -1474,7 +1524,6 @@ static float draw_wrapped(const char *str, float x, float y, float maxw, float s
     return h;
 }
 
-static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
 
 /* 單位卡：數值、能力說明、陣營特性、目前狀態 */
 /* 小標籤（圓角底色＋文字），回傳寬度 */
