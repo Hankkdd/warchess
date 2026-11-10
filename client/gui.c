@@ -958,7 +958,7 @@ static void draw_round_banner(Session *s)
         DrawRectangle((int)lx, (int)(y + 66), 14, 34, Fade(SEAT_COLOR[seat], alpha));
         text(line, lx + 24, y + 68, 26, Fade(TEXT, alpha));
     }
-    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "每個據點 1 分；擊殺得到該隊員的控制值";
+    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "每個據點 1 分；擊倒敵人得到它的擊殺分（單位卡上看得到）";
     text(hint, x + w / 2 - text_w(hint, 15) / 2, y + h - 26, 15, Fade(DIM, alpha));
 }
 
