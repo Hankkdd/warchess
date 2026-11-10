@@ -1,0 +1,80 @@
+/* session.h — client 的本地狀態與流程（不碰 socket、不碰畫面）
+ *
+ * 畫面（文字模式或 raylib）只做兩件事：
+ *   1. 把 server 送來的每一行交給 session_handle_line
+ *   2. 玩家操作時呼叫 session_activate / session_move / ...
+ * 送出前先用共用規則模組在本地檢查，不合法就不送，只更新 status 告訴玩家原因。
+ * 要送出的指令透過 SendFn 交出去，所以這一層可以不接網路直接測。
+ */
+#ifndef SESSION_H
+#define SESSION_H
+
+#include "game.h"
+#include "protocol.h"
+
+typedef enum {
+    PH_HELLO = 0, /* 已連線，等 WELCOME */
+    PH_LOBBY,
+    PH_ROOM,      /* 在房間裡等開戰 */
+    PH_PLAYING,
+    PH_OVER,
+    PH_CLOSED,    /* 連線中斷 */
+} Phase;
+
+typedef void (*SendFn)(void *ctx, const Cmd *c);
+
+#define SESSION_LOG_LINES 8
+#define PING_INTERVAL 3 /* 秒 */
+
+typedef struct {
+    Phase phase;
+    char name[PROTO_MAX_NAME];
+    int player_id;
+    int room_id;
+    int seat;
+    char opponent[PROTO_MAX_NAME];
+    int ready_sent;
+
+    GameState g;
+    Map map;
+    int awaiting_sync; /* 送了 SYNC，等 SNAPSHOT；這段期間的事件先丟掉 */
+    int pending;       /* 送了對局指令還沒收到結果；這段期間不讓玩家再操作 */
+
+    char status[128];  /* 給畫面顯示的一行提示 */
+    char log[SESSION_LOG_LINES][96]; /* 最近的事件，log[0] 最新 */
+    int log_n;
+    int last_shot_target; /* 最近一次被射擊的隊員，畫面可以拿來閃一下；-1 表示沒有 */
+    int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
+
+    long last_ping;
+    SendFn send;
+    void *send_ctx;
+} Session;
+
+void session_init(Session *s, const Map *map, const char *name, SendFn send, void *ctx);
+/* 連上之後呼叫：送 HELLO */
+void session_start(Session *s, long now);
+void session_handle_line(Session *s, const char *line);
+/* 每一幀呼叫：定時送 PING */
+void session_tick(Session *s, long now);
+void session_closed(Session *s);
+
+/* 大廳與房間 */
+void session_create_room(Session *s);
+void session_join_room(Session *s, int room_id);
+void session_ready(Session *s);
+void session_leave(Session *s);
+void session_sync(Session *s);
+
+/* 對局操作：本地驗證通過才送出，回傳驗證結果 */
+ErrCode session_activate(Session *s, int unit);
+ErrCode session_move(Session *s, int x, int y);
+ErrCode session_shoot(Session *s, int target);
+ErrCode session_end(Session *s);
+
+/* 畫面用的查詢 */
+int session_my_turn(const Session *s);     /* 輪到我、而且沒有在等 server */
+int session_can_act(const Session *s);     /* 我有隊員正在啟動 */
+const char *session_phase_name(Phase p);
+
+#endif

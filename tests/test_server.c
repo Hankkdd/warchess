@@ -19,6 +19,7 @@
 #include "bot.h"
 #include "game.h"
 #include "protocol.h"
+#include "spawn.h"
 
 #define HEARTBEAT 2 /* 測試時把心跳逾時調短 */
 
@@ -380,35 +381,6 @@ static void test_heartbeat(void)
     tc_close(&alive);
 }
 
-/* ---- 啟動 server ---- */
-
-static pid_t start_server(void)
-{
-    port = 20000 + getpid() % 20000;
-    char ps[16], hb[16];
-    snprintf(ps, sizeof(ps), "%d", port);
-    snprintf(hb, sizeof(hb), "%d", HEARTBEAT);
-
-    pid_t pid = fork();
-    if (pid == 0) {
-        if (!freopen("build/test_server.log", "w", stderr))
-            _exit(127);
-        execl("./bin/server", "server", "-t", hb, ps, (char *)NULL);
-        _exit(127);
-    }
-    for (int i = 0; i < 50; i++) { /* 等 server 開始 listen */
-        TC t;
-        if (tc_open(&t)) {
-            tc_close(&t);
-            return pid;
-        }
-        sleep_ms(100);
-    }
-    fprintf(stderr, "server 沒有啟動，看 build/test_server.log\n");
-    kill(pid, SIGTERM);
-    exit(1);
-}
-
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -416,7 +388,7 @@ int main(void)
         fprintf(stderr, "讀不到 maps/map01.txt，要在專案根目錄執行\n");
         return 1;
     }
-    pid_t server = start_server();
+    pid_t server = spawn_server(HEARTBEAT, "build/test_server.log", &port);
 
     test_bad_input();
     test_lobby_and_turns();
@@ -426,11 +398,7 @@ int main(void)
     test_full_games();
     test_heartbeat();
 
-    /* server 在整個過程都要活著 */
-    int status;
-    CHECK(waitpid(server, &status, WNOHANG) == 0);
-    kill(server, SIGTERM);
-    waitpid(server, &status, 0);
+    CHECK(stop_server(server)); /* server 在整個過程都要活著 */
 
     if (failures) {
         fprintf(stderr, "%d / %d 個檢查失敗（server log 在 build/test_server.log）\n", failures, checks);

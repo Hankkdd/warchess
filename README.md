@@ -8,8 +8,8 @@
 | --- | --- |
 | `common/` | `game.*` 規則模組、`protocol.*` 協定解析與組裝；client 和 server 共用 |
 | `server/` | `match.*` 對局狀態機與擲骰（不碰網路）、`lobby.*` 大廳／房間／指令分派、`outbox.*` 待送佇列、`main.c` accept 與 thread |
-| `client/` | 網路 thread、本地狀態、畫面 |
-| `tests/` | `test_game.c` 不需要網路的單元測試、`test_server.c` 啟動真的 server 的整合測試、`bot.*` 測試用的隨機玩家 |
+| `client/` | `conn.*` 網路 thread 與佇列、`session.*` 本地狀態與送出前驗證、`app.*` 主迴圈共用部分、`tui.c` 文字模式、`gui.c` raylib 畫面、`bot.*` 自動下棋 |
+| `tests/` | `test_game.c` 不需要網路的單元測試、`test_server.c` 啟動真的 server 的整合測試、`test_client.c` client 測試、`spawn.*` 啟動 server 的工具 |
 | `maps/` | 地圖檔，server 和 client 都讀 |
 
 ## 編譯與測試
@@ -37,6 +37,22 @@ nc 127.0.0.1 9527
 ```
 
 `-t` 是心跳逾時秒數，預設 10 秒。`nc` 不會自己送 `PING`，手動測試時用 `-t 0` 關掉，不然 10 秒後會被斷線。
+
+## Client
+
+```bash
+./bin/client -n Alice                 # 文字模式，輸入 help 看指令
+./bin/client -n Bob -j 1 -b           # 加入房間 1，bot 自動下
+```
+
+一個人測試時，可以開一個自己玩的 client，再開一個 bot 當對手：
+
+```bash
+./bin/client -n Me -c                 # 自動開房（房號會顯示在狀態列）
+./bin/client -n Bot -j 1 -b -d 500    # bot 加入，每步間隔 0.5 秒
+```
+
+圖形介面要先有 raylib，再用 `make RAYLIB=1` 編譯。raylib 裝在系統裡就會自動找到；如果是自己編的，用 `RAYLIB_DIR=…/raylib/src` 指過去。中文字型預設用 `DroidSansFallbackFull.ttf`，找不到就用 `-f` 指定一個 `.ttf`（raylib 不支援 `.ttc`）。
 
 ## PoC 規則
 

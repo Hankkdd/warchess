@@ -1,0 +1,10 @@
+#ifndef GUI_H
+#define GUI_H
+
+#include "app.h"
+
+/* raylib 主迴圈；shot_path 不是 NULL 時，開戰一段時間後（或對局結束時）截圖存檔並結束。
+ * font_path 是含中文的 .ttf；NULL 就自動找。回傳程式結束碼。 */
+int gui_run(App *a, const char *shot_path, const char *font_path);
+
+#endif

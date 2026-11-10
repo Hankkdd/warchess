@@ -1,0 +1,171 @@
+/* tui.c — 文字模式介面：沒有 raylib 也能玩，也方便在終端機除錯 */
+#include "tui.h"
+
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define C_RESET "\033[0m"
+#define C_SEAT0 "\033[1;34m"
+#define C_SEAT1 "\033[1;31m"
+#define C_DIM "\033[2m"
+#define C_HI "\033[7m"
+
+static int color = 1;
+
+static const char *seat_color(int seat)
+{
+    if (!color)
+        return "";
+    return seat == 0 ? C_SEAT0 : C_SEAT1;
+}
+
+static void print_board(const Session *s)
+{
+    const GameState *g = &s->g;
+    printf("\n第 %d 回合  比分 %d : %d  輪到席位 %d%s\n", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round, g->score[0], g->score[1],
+           g->turn_seat, g->turn_seat == s->seat ? "（你）" : "");
+    printf("    ");
+    for (int x = 0; x < MAP_W; x++)
+        printf(" %d ", x);
+    printf("\n");
+    for (int y = 0; y < MAP_H; y++) {
+        printf(" %d  ", y);
+        for (int x = 0; x < MAP_W; x++) {
+            int who = -1;
+            for (int i = 0; i < NUM_UNITS; i++)
+                if (unit_alive(&g->units[i]) && g->units[i].x == x && g->units[i].y == y)
+                    who = i;
+            if (who >= 0) {
+                const Unit *u = &g->units[who];
+                const char *hi = (color && who == g->active_unit) ? C_HI : "";
+                printf("%s%s%c%d%s ", seat_color(u->owner_seat), hi,
+                       u->type == UNIT_SNIPER ? 'S' : 'A', who, color ? C_RESET : "");
+            } else if (g->map.tiles[y][x] == TILE_BLOCKED) {
+                printf("## ");
+            } else {
+                printf("%s . %s", color ? C_DIM : "", color ? C_RESET : "");
+            }
+        }
+        printf("\n");
+    }
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        printf("  席位 %d%s：", seat, seat == s->seat ? "（你）" : "");
+        for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
+            const Unit *u = &g->units[i];
+            if (!unit_alive(u))
+                printf(" %c%d 陣亡", u->type == UNIT_SNIPER ? 'S' : 'A', i);
+            else
+                printf(" %s%c%d%s 血%d%s", seat_color(seat), u->type == UNIT_SNIPER ? 'S' : 'A', i,
+                       color ? C_RESET : "", u->hp, u->done ? "(已動)" : "");
+        }
+        printf("\n");
+    }
+    if (g->active_unit >= 0)
+        printf("  啟動中：%d，剩 %d 點行動點\n", g->active_unit, g->ap);
+}
+
+static void render(const Session *s)
+{
+    if (s->phase == PH_PLAYING || s->phase == PH_OVER) {
+        print_board(s);
+        for (int i = s->log_n - 1; i >= 0; i--)
+            if (i < 3)
+                printf("  · %s\n", s->log[i]);
+    }
+    printf("[%s] %s\n> ", session_phase_name(s->phase), s->status);
+    fflush(stdout);
+}
+
+static void help(void)
+{
+    printf("指令：\n"
+           "  create            開房\n"
+           "  join <房號>        加入房間\n"
+           "  ready             準備\n"
+           "  a <隊員>           啟動隊員（例如 a 0）\n"
+           "  m <x> <y>         啟動中的隊員移動 1 格\n"
+           "  s <目標>           啟動中的隊員射擊\n"
+           "  e                 結束這名隊員的行動\n"
+           "  sync              重新同步\n"
+           "  leave             離開房間（對局中算投降）\n"
+           "  quit              結束程式\n");
+}
+
+static void handle_input(App *a, char *line)
+{
+    Session *s = &a->s;
+    char cmd[16] = "";
+    int p1, p2;
+    if (sscanf(line, "%15s", cmd) != 1)
+        return;
+    if (!strcmp(cmd, "help") || !strcmp(cmd, "?"))
+        help();
+    else if (!strcmp(cmd, "create"))
+        session_create_room(s);
+    else if (!strcmp(cmd, "join") && sscanf(line, "%*s %d", &p1) == 1)
+        session_join_room(s, p1);
+    else if (!strcmp(cmd, "ready"))
+        session_ready(s);
+    else if (!strcmp(cmd, "a") && sscanf(line, "%*s %d", &p1) == 1)
+        session_activate(s, p1);
+    else if (!strcmp(cmd, "m") && sscanf(line, "%*s %d %d", &p1, &p2) == 2)
+        session_move(s, p1, p2);
+    else if (!strcmp(cmd, "s") && sscanf(line, "%*s %d", &p1) == 1)
+        session_shoot(s, p1);
+    else if (!strcmp(cmd, "e"))
+        session_end(s);
+    else if (!strcmp(cmd, "sync"))
+        session_sync(s);
+    else if (!strcmp(cmd, "leave"))
+        session_leave(s);
+    else if (!strcmp(cmd, "quit"))
+        a->quit = 1;
+    else
+        printf("看不懂，輸入 help 看指令\n");
+    s->changed = 1;
+}
+
+int tui_run(App *a)
+{
+    color = isatty(STDOUT_FILENO);
+    if (isatty(STDIN_FILENO))
+        printf("輸入 help 看指令\n");
+    int stdin_open = 1;
+    char buf[256];
+    size_t len = 0;
+
+    while (!a->quit) {
+        struct pollfd p = {.fd = STDIN_FILENO, .events = POLLIN};
+        int r = poll(&p, stdin_open ? 1 : 0, 30);
+        if (r > 0) {
+            ssize_t n = read(STDIN_FILENO, buf + len, sizeof(buf) - 1 - len);
+            if (n <= 0) {
+                stdin_open = 0; /* stdin 關了（例如被導向檔案讀完）還是繼續跑，讓 bot 下完 */
+                if (!a->bot)
+                    a->quit = 1;
+            } else {
+                len += (size_t)n;
+                buf[len] = '\0';
+                char *nl;
+                while ((nl = strchr(buf, '\n'))) {
+                    *nl = '\0';
+                    handle_input(a, buf);
+                    memmove(buf, nl + 1, strlen(nl + 1) + 1);
+                    len = strlen(buf);
+                }
+                if (len >= sizeof(buf) - 1)
+                    len = 0;
+            }
+        }
+        app_pump(a);
+        if (a->s.changed) {
+            render(&a->s);
+            a->s.changed = 0;
+        }
+    }
+    printf("\n");
+    return a->s.phase == PH_CLOSED ? 1 : 0;
+}
