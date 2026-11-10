@@ -26,6 +26,7 @@ typedef void (*SendFn)(void *ctx, const Cmd *c);
 
 #define SESSION_LOG_LINES 8
 #define PING_INTERVAL 3 /* 秒 */
+#define SESSION_FXQ 32
 
 typedef struct {
     Phase phase;
@@ -70,6 +71,14 @@ typedef struct {
     int heal_serial;
     int heal_target, heal_amount;
     int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
+    /* 給畫面播特效與音效的事件流：每套用一個對局事件就推一筆；畫面記住自己看到第幾筆 */
+    struct {
+        Event ev;
+        int skill;          /* EV_SKILL 時是哪個技能 */
+        int ox, oy;         /* 事件主角在套用前的位置（移動的起點、自爆的位置） */
+        unsigned died;      /* 這個事件讓哪些隊員倒下（bit i = 隊員 i） */
+    } fxq[SESSION_FXQ];
+    unsigned fxq_n;       /* 總共推過幾筆；第 k 筆在 fxq[k % SESSION_FXQ] */
 
     long last_ping;
     SendFn send;

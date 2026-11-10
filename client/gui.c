@@ -7,9 +7,11 @@
  *   對局結束：按「回大廳」
  */
 #include "gui.h"
+#include "sfx.h"
 
 #include <math.h>
 #include <raylib.h>
+#include <raymath.h>
 #include <rlgl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,7 +206,10 @@ static int button(const char *label, Rectangle r, int enabled)
     DrawRectangleRounded(r, 0.25f, 6, bg);
     float w = text_w(label, 22);
     text(label, r.x + (r.width - w) / 2, r.y + (r.height - 22) / 2, 22, enabled ? TEXT : DIM);
-    return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    int clicked = hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    if (clicked)
+        sfx_play(SFX_CLICK);
+    return clicked;
 }
 
 
@@ -624,6 +629,308 @@ static void draw_hints3d(Session *s)
     }
 }
 
+#define DICE_ROLL_SEC 0.55 /* 擲骰動畫的長度；命中的特效和音效等它跑完 */
+
+/* ---- 特效：粒子、光環、光束 ----
+ * 都用「開始時間 + 持續時間」描述，每一幀照時間算出樣子，不用逐幀更新狀態。
+ * 開始時間可以在未來（例如等擲骰動畫跑完才爆開）。 */
+typedef struct {
+    Vector3 p, v;
+    Color c;
+    double t0;
+    float life, size, grav;
+} Particle;
+typedef struct {
+    Vector3 c;
+    float r0, r1;
+    Color col;
+    double t0;
+    float dur;
+} Ring;
+typedef struct {
+    Vector3 a, b;
+    Color col;
+    double t0;
+    float dur;
+} Beam;
+#define MAX_PARTICLES 512
+#define MAX_RINGS 32
+#define MAX_BEAMS 8
+static Particle parts[MAX_PARTICLES];
+static Ring rings[MAX_RINGS];
+static Beam beams[MAX_BEAMS];
+static int part_next, ring_next, beam_next;
+
+static float frand(float a, float b)
+{
+    return a + (b - a) * (float)rand() / (float)RAND_MAX;
+}
+
+/* 從 p 往四周噴 n 顆粒子；up 是往上的初速，grav 正的會落下、負的會飄上去 */
+static void burst(Vector3 p, int n, Color c, float speed, float up, float life, float size, float grav, double delay)
+{
+    double t0 = GetTime() + delay;
+    for (int i = 0; i < n; i++) {
+        Particle *q = &parts[part_next++ % MAX_PARTICLES];
+        float a = frand(0, 2 * PI), sp = frand(0.3f, 1) * speed;
+        q->p = p;
+        q->v = (Vector3){cosf(a) * sp, frand(0.2f, 1) * up, sinf(a) * sp};
+        q->c = ColorBrightness(c, frand(-0.2f, 0.25f));
+        q->t0 = t0;
+        q->life = life * frand(0.6f, 1);
+        q->size = size * frand(0.6f, 1.2f);
+        q->grav = grav;
+    }
+}
+
+static void ring(Vector3 c, float r0, float r1, Color col, float dur, double delay)
+{
+    rings[ring_next++ % MAX_RINGS] = (Ring){c, r0, r1, col, GetTime() + delay, dur};
+}
+
+static void beam(Vector3 a, Vector3 b, Color col, float dur, double delay)
+{
+    beams[beam_next++ % MAX_BEAMS] = (Beam){a, b, col, GetTime() + delay, dur};
+}
+
+static void draw_effects3d(void)
+{
+    double now = GetTime();
+    for (int i = 0; i < MAX_PARTICLES; i++) {
+        Particle *q = &parts[i];
+        float t = (float)(now - q->t0);
+        if (q->life <= 0 || t < 0 || t > q->life)
+            continue;
+        Vector3 p = {q->p.x + q->v.x * t, q->p.y + q->v.y * t - 0.5f * q->grav * t * t, q->p.z + q->v.z * t};
+        float f = 1 - t / q->life;
+        float sz = q->size * 1.9f * (0.4f + 0.6f * f); /* 粒子的尺寸參數是以前調的，整體放大才看得清楚 */
+        DrawCube(p, sz, sz, sz, Fade(q->c, f));
+    }
+    for (int i = 0; i < MAX_RINGS; i++) {
+        Ring *r = &rings[i];
+        float t = (float)(now - r->t0);
+        if (r->dur <= 0 || t < 0 || t > r->dur)
+            continue;
+        float f = t / r->dur, rad = r->r0 + (r->r1 - r->r0) * (1 - (1 - f) * (1 - f));
+        Color c = Fade(r->col, 1 - f);
+        for (int k = 0; k < 3; k++)
+            DrawCircle3D((Vector3){r->c.x, r->c.y + 0.03f + k * 0.01f, r->c.z}, rad - k * 0.03f, (Vector3){1, 0, 0}, 90, c);
+    }
+    for (int i = 0; i < MAX_BEAMS; i++) {
+        Beam *b = &beams[i];
+        float t = (float)(now - b->t0);
+        if (b->dur <= 0 || t < 0 || t > b->dur)
+            continue;
+        float f = t / b->dur;
+        DrawLine3D(b->a, b->b, Fade(b->col, 1 - f));
+        for (int k = 0; k < 4; k++) { /* 沿著光束跑的光點 */
+            float u = fmodf(f * 2 + k * 0.25f, 1);
+            Vector3 p = {b->a.x + (b->b.x - b->a.x) * u, b->a.y + (b->b.y - b->a.y) * u + 0.15f * sinf(u * PI),
+                         b->a.z + (b->b.z - b->a.z) * u};
+            DrawSphere(p, 0.05f, Fade(b->col, 1 - f * 0.5f));
+        }
+    }
+}
+
+static Vector3 tile_center(const GameState *g, int x, int y)
+{
+    return (Vector3){x + 0.5f, tile_top(g, x, y), y + 0.5f};
+}
+
+static Vector3 unit_center(const GameState *g, int i)
+{
+    return tile_center(g, g->units[i].x, g->units[i].y);
+}
+
+/* 看 session 的事件流有沒有新東西：每個事件配一個特效和音效 */
+static unsigned fxq_seen = 0;
+static void play_event_fx(Session *s)
+{
+    const GameState *g = &s->g;
+    if (s->fxq_n - fxq_seen > SESSION_FXQ)
+        fxq_seen = s->fxq_n - SESSION_FXQ; /* 落後太多（例如分頁在背景）就只播最近的 */
+    int backlog = (int)(s->fxq_n - fxq_seen);
+    for (; fxq_seen < s->fxq_n; fxq_seen++, backlog--) {
+        const Event *e = &s->fxq[fxq_seen % SESSION_FXQ].ev;
+        int skill = s->fxq[fxq_seen % SESSION_FXQ].skill;
+        int ox = s->fxq[fxq_seen % SESSION_FXQ].ox, oy = s->fxq[fxq_seen % SESSION_FXQ].oy;
+        unsigned died = s->fxq[fxq_seen % SESSION_FXQ].died;
+        int quiet = backlog > 4; /* 一次補很多（重新整理、切回分頁）時不要全部一起響 */
+        double later = 0;
+        Vector3 up = {0, 0.45f, 0};
+        switch (e->type) {
+        case EV_ACTIVATE:
+            if (!quiet)
+                sfx_play(SFX_SELECT);
+            ring(unit_center(g, e->unit), 0.15f, 0.55f, WHITE, 0.4f, 0);
+            break;
+        case EV_MOVE:
+            if (!quiet)
+                sfx_play(SFX_STEP);
+            burst(tile_center(g, ox, oy), 6, (Color){200, 185, 150, 255}, 0.6f, 0.4f, 0.4f, 0.05f, 1.5f, 0);
+            break;
+        case EV_ATTACK:
+        case EV_CHARGE: {
+            int melee = e->type == EV_CHARGE || e->kind == ATK_MELEE;
+            later = DICE_ROLL_SEC;
+            if (!quiet) {
+                sfx_play(melee ? SFX_SWING : SFX_SHOOT);
+                sfx_play(SFX_DICE);
+                sfx_play_later(e->hit ? SFX_HIT : SFX_MISS, later);
+            }
+            Vector3 t = Vector3Add(unit_center(g, e->target), up);
+            if (e->hit) {
+                burst(t, 14 + e->dmg * 2, (Color){255, 110, 50, 255}, 1.6f, 1.4f, 0.55f, 0.07f, 4, later);
+                burst(t, 6, (Color){255, 230, 120, 255}, 0.8f, 1.8f, 0.4f, 0.05f, 3, later);
+            } else {
+                burst(t, 5, (Color){200, 200, 200, 255}, 1.2f, 0.5f, 0.35f, 0.04f, 2, later);
+            }
+            if (e->splash >= 0)
+                burst(Vector3Add(unit_center(g, e->splash), up), 8, (Color){255, 150, 60, 255}, 1, 1, 0.45f, 0.05f, 4, later);
+            break;
+        }
+        case EV_HEAL: {
+            if (!quiet)
+                sfx_play(SFX_HEAL);
+            Vector3 t = unit_center(g, e->target);
+            beam(Vector3Add(unit_center(g, e->unit), up), Vector3Add(t, up), (Color){120, 255, 150, 255}, 0.6f, 0);
+            ring(t, 0.2f, 0.7f, (Color){120, 255, 150, 255}, 0.7f, 0.1f);
+            burst(t, 22, (Color){120, 255, 150, 255}, 0.35f, 0.3f, 1.1f, 0.06f, -1.2f, 0.1f);
+            break;
+        }
+        case EV_AIM: {
+            if (!quiet)
+                sfx_play(SFX_BUFF);
+            Vector3 c = unit_center(g, e->unit);
+            ring(c, 1.1f, 0.25f, (Color){255, 230, 90, 255}, 0.5f, 0);
+            ring(c, 1.4f, 0.25f, (Color){255, 230, 90, 255}, 0.6f, 0.1f);
+            break;
+        }
+        case EV_MARK: {
+            if (!quiet)
+                sfx_play(SFX_BUFF);
+            Vector3 t = unit_center(g, e->target);
+            beam(Vector3Add(unit_center(g, e->unit), up), Vector3Add(t, up), (Color){255, 150, 50, 255}, 0.5f, 0);
+            ring(t, 1.2f, 0.35f, (Color){255, 150, 50, 255}, 0.5f, 0.1f);
+            break;
+        }
+        case EV_SKILL: {
+            Vector3 c = unit_center(g, e->unit);
+            switch (skill) {
+            case SK_COMMAND: {
+                if (!quiet)
+                    sfx_play(SFX_BUFF);
+                Vector3 t = unit_center(g, e->target);
+                beam(Vector3Add(c, up), Vector3Add(t, up), (Color){255, 210, 80, 255}, 0.5f, 0);
+                burst(t, 16, (Color){255, 210, 80, 255}, 0.4f, 0.6f, 0.9f, 0.05f, -0.8f, 0.15f);
+                break;
+            }
+            case SK_WARCRY:
+            case SK_FRENZY: {
+                if (!quiet)
+                    sfx_play(SFX_SHOUT);
+                Color col = skill == SK_WARCRY ? (Color){255, 90, 60, 255} : (Color){230, 80, 200, 255};
+                ring(c, 0.2f, 2.5f, col, 0.7f, 0);
+                ring(c, 0.2f, 2.5f, col, 0.7f, 0.15f);
+                int seat = seat_of_unit(e->unit);
+                for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+                    if (unit_alive(&g->units[i]) &&
+                        distance(g->units[i].x, g->units[i].y, g->units[e->unit].x, g->units[e->unit].y) <= 2)
+                        burst(unit_center(g, i), 8, col, 0.3f, 0.8f, 0.8f, 0.05f, -0.5f, 0.2f);
+                break;
+            }
+            case SK_EXPLODE: {
+                if (!quiet)
+                    sfx_play(SFX_BOOM);
+                Vector3 p = Vector3Add(tile_center(g, ox, oy), (Vector3){0, 0.3f, 0});
+                burst(p, 70, (Color){255, 140, 40, 255}, 3.0f, 2.5f, 0.8f, 0.1f, 5, 0);
+                burst(p, 30, (Color){255, 230, 120, 255}, 1.8f, 3.0f, 0.5f, 0.08f, 4, 0);
+                burst(p, 25, (Color){70, 65, 60, 255}, 0.8f, 1.0f, 1.4f, 0.14f, -0.6f, 0.1f);
+                ring(tile_center(g, ox, oy), 0.2f, 1.6f, (Color){255, 160, 60, 255}, 0.5f, 0);
+                break;
+            }
+            case SK_SPREAD: {
+                if (!quiet)
+                    sfx_play(SFX_PLAGUE);
+                ring(c, 0.2f, 2.5f, (Color){130, 230, 80, 255}, 0.9f, 0);
+                for (int k = 0; k < 40; k++) {
+                    float a = frand(0, 2 * PI), r = frand(0.3f, 2.3f);
+                    Vector3 p = {c.x + cosf(a) * r, c.y + 0.2f, c.z + sinf(a) * r};
+                    burst(p, 1, (Color){120, 210, 70, 255}, 0.1f, 0.2f, 1.4f, 0.12f, -0.2f, frand(0, 0.4f));
+                }
+                break;
+            }
+            case SK_DRAIN: {
+                if (!quiet)
+                    sfx_play(SFX_PLAGUE);
+                Vector3 t = unit_center(g, e->target);
+                Vector3 h = e->aux >= 0 ? unit_center(g, e->aux) : c;
+                beam(Vector3Add(t, up), Vector3Add(h, up), (Color){190, 90, 255, 255}, 0.8f, 0);
+                burst(Vector3Add(t, up), 14, (Color){190, 90, 255, 255}, 1, 1, 0.5f, 0.06f, 3, 0);
+                burst(h, 14, (Color){120, 255, 150, 255}, 0.3f, 0.3f, 0.9f, 0.05f, -1, 0.5f);
+                break;
+            }
+            default:
+                break;
+            }
+            break;
+        }
+        case EV_ROUND:
+            if (!quiet)
+                sfx_play(SFX_ROUND);
+            break;
+        case EV_GAME_OVER:
+            sfx_play(e->winner_seat == s->seat ? SFX_WIN : e->winner_seat < 0 ? SFX_ROUND : SFX_LOSE);
+            break;
+        default:
+            break;
+        }
+        for (int i = 0; i < NUM_UNITS; i++)
+            if (died & (1u << i)) {
+                Vector3 p = Vector3Add(unit_center(g, i), (Vector3){0, 0.3f, 0});
+                burst(p, 26, (Color){90, 90, 100, 255}, 1.2f, 1.6f, 0.9f, 0.09f, 3, later);
+                burst(p, 10, SEAT_COLOR[g->units[i].owner_seat], 1.0f, 1.8f, 0.8f, 0.07f, 3, later);
+                if (!quiet)
+                    sfx_play_later(SFX_DEATH, later + 0.05);
+            }
+    }
+}
+
+/* 持續的狀態特效：感染冒綠泡、被標記頭上有準星、下次攻擊強化腳下有金環 */
+static void draw_status3d(const GameState *g)
+{
+    float t = (float)GetTime();
+    for (int i = 0; i < NUM_UNITS; i++) {
+        const Unit *u = &g->units[i];
+        if (!unit_alive(u))
+            continue;
+        Vector3 b = unit_base(g, i);
+        if (u->infected)
+            for (int k = 0; k < 3; k++) {
+                float ph = fmodf(t * 0.6f + k / 3.0f, 1);
+                float a = k * 2.1f + t;
+                Vector3 p = {b.x + 0.22f * cosf(a), b.y + 0.15f + ph * 0.8f, b.z + 0.22f * sinf(a)};
+                DrawSphere(p, 0.035f + 0.02f * (1 - ph), Fade((Color){120, 230, 80, 255}, 1 - ph));
+            }
+        if (u->marked) {
+            float h = b.y + 0.95f * UNIT_SCALE + 0.15f;
+            Vector3 c = {b.x, h, b.z};
+            DrawCircle3D(c, 0.22f, (Vector3){1, 0, 0}, 90, (Color){255, 150, 50, 255});
+            for (int k = 0; k < 4; k++) {
+                float a = t * 2 + k * PI / 2;
+                Vector3 p0 = {c.x + 0.14f * cosf(a), h, c.z + 0.14f * sinf(a)};
+                Vector3 p1 = {c.x + 0.3f * cosf(a), h, c.z + 0.3f * sinf(a)};
+                DrawLine3D(p0, p1, (Color){255, 150, 50, 255});
+            }
+        }
+        if (u->buff_need || u->buff_dmg) {
+            float pulse = 0.36f + 0.04f * sinf(t * 5);
+            DrawCircle3D((Vector3){b.x, b.y + 0.03f, b.z}, pulse, (Vector3){1, 0, 0}, 90, (Color){255, 210, 80, 255});
+            DrawCircle3D((Vector3){b.x, b.y + 0.04f, b.z}, pulse - 0.04f, (Vector3){1, 0, 0}, 90, (Color){255, 210, 80, 255});
+        }
+    }
+}
+
 static void draw_fx3d(Session *s)
 {
     if (s->fx_serial != fx_seen) {
@@ -792,7 +1099,6 @@ static void draw_overlay2d(Session *s)
  * 每次攻擊：棋盤上方跳出面板，d20 先滾 0.55 秒再停在結果，接著顯示命中與傷害；
  * 目標頭上浮出 -傷害 或 MISS。治療浮出 +回復量。 */
 
-#define DICE_ROLL_SEC 0.55
 #define DICE_SHOW_SEC 2.1
 #define FLOAT_SEC 1.3
 
@@ -966,6 +1272,9 @@ static void draw_board(Session *s, int flash)
         if (unit_alive(&g->units[i]))
             draw_unit3d(s, i, flash && i == s->last_shot_target);
     draw_fx3d(s);
+    play_event_fx(s);
+    draw_effects3d();
+    draw_status3d(g);
     draw_hints3d(s);
 
     rlEnableBackfaceCulling();
@@ -1667,11 +1976,39 @@ int gui_init(const char *shot_path, const char *font_path)
     SetTargetFPS(60); /* 網頁版的節奏由瀏覽器決定 */
 #endif
     load_fonts(font_path);
+    sfx_init();
     /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
     note_glyphs("戰棋第回合比分輪到你對手行動中局結束房間席位藍紅突擊狙血射程已動陣亡啟剩點開始移射命沒結束，：（）");
     reload_font();
     g_shot_path = shot_path;
     return 0;
+}
+
+/* 輪到你時叮一聲；剩 10 秒內每秒滴一下 */
+static void turn_sounds(Session *s)
+{
+    static int was_my_turn = 0, last_left = -1;
+    int mine = s->phase == PH_PLAYING && session_my_turn(s) && !s->g.counter;
+    if (mine && !was_my_turn)
+        sfx_play(SFX_TURN);
+    was_my_turn = mine;
+    int left = session_time_left(s);
+    if (session_my_turn(s) && s->phase == PH_PLAYING && left >= 0 && left <= 10 && left != last_left && left > 0)
+        sfx_play(SFX_TICK);
+    last_left = left;
+}
+
+/* 右上角的音效開關；也可以按 M */
+static void mute_button(void)
+{
+    Rectangle r = {WIN_W - 112, 12, 96, 30};
+    Vector2 m = GetMousePosition();
+    int hover = CheckCollisionPointRec(m, r);
+    if ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_M))
+        sfx_toggle_mute();
+    DrawRectangleRounded(r, 0.3f, 6, hover ? (Color){70, 76, 92, 255} : (Color){46, 50, 62, 255});
+    const char *label = sfx_muted() ? "音效：關 M" : "音效：開 M";
+    text(label, r.x + r.width / 2 - text_w(label, 15) / 2, r.y + 6, 15, sfx_muted() ? DIM : TEXT);
 }
 
 int gui_frame(App *a)
@@ -1685,6 +2022,8 @@ int gui_frame(App *a)
         frames_reconnecting++;
 
     update_scale();
+    sfx_update();
+    turn_sounds(s);
     BeginDrawing();
     ClearBackground(BG);
     apply_scale();
@@ -1719,6 +2058,7 @@ int gui_frame(App *a)
     }
     }
     draw_panel(s);
+    mute_button();
     EndDrawing();
     reload_font();
 
@@ -1742,6 +2082,7 @@ int gui_frame(App *a)
 
 void gui_close(void)
 {
+    sfx_close();
     if (cjk_ok)
         UnloadFont(cjk);
     if (latin_ok)

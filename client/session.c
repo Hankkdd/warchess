@@ -263,7 +263,24 @@ static void on_event(Session *s, const Event *e)
 
     int prev_score[NUM_SEATS] = {s->g.score[0], s->g.score[1]};
     int prev_kill[NUM_SEATS] = {kill_points(&s->g, 0), kill_points(&s->g, 1)};
+    int alive_before[NUM_UNITS];
+    for (int i = 0; i < NUM_UNITS; i++)
+        alive_before[i] = unit_alive(&s->g.units[i]);
+    int has_unit = e->unit >= 0 && e->unit < NUM_UNITS;
+    int ox = has_unit ? s->g.units[e->unit].x : -1, oy = has_unit ? s->g.units[e->unit].y : -1;
+    int skill = has_unit && s->g.units[e->unit].present ? stats_of(&s->g.units[e->unit])->skill : SK_NONE;
     apply_event(&s->g, e);
+    {
+        unsigned k = s->fxq_n++ % SESSION_FXQ;
+        s->fxq[k].ev = *e;
+        s->fxq[k].skill = skill;
+        s->fxq[k].ox = ox;
+        s->fxq[k].oy = oy;
+        s->fxq[k].died = 0;
+        for (int i = 0; i < NUM_UNITS; i++)
+            if (alive_before[i] && !unit_alive(&s->g.units[i]))
+                s->fxq[k].died |= 1u << i;
+    }
     for (int k = 0; k < NUM_SEATS; k++) {
         int d = kill_points(&s->g, k) - prev_kill[k];
         if (d > 0)
