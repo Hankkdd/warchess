@@ -200,10 +200,11 @@ static void test_damage_rules(void)
 
     GameState p = setup(FAC_PLAGUE, FAC_KINGDOM);
     CHECK(p.units[3].type == U_PL_ASSASSIN);
-    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4);
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 3); /* 目標是王國：聖甲 −1 */
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 1) == 1); /* 聖甲最少留 1 */
     p.units[8].infected = 1;
-    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4 + 2 + 2); /* 處決 +2、感染 +2 */
-    CHECK(final_damage(&p, 4, 8, ATK_SHOOT, 1) == 3);         /* 感染：所有攻擊傷害 +2 */
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4 + 2 + 2 - 1); /* 處決 +2、感染 +2、聖甲 −1 */
+    CHECK(final_damage(&p, 4, 8, ATK_SHOOT, 1) == 2);         /* 感染 +2、聖甲 −1 */
 
     GameState d = setup(FAC_DWARF, FAC_KINGDOM);
     CHECK(d.units[1].type == U_DW_CAPTAIN);
@@ -213,7 +214,7 @@ static void test_damage_rules(void)
     CHECK(validate_skill(&d, 0, 1, 4) == OK);
     apply(&d, (Event){.type = EV_SKILL, .unit = 1, .target = 4, .aux = -1, .splash = -1});
     CHECK(d.units[4].buff_need == -2 && d.units[4].buff_dmg == 2); /* 號令：門檻 −2、傷害 +2 */
-    CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 4);
+    CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 3); /* 號令 +2、聖甲 −1 */
 
     GameState f = setup(FAC_GREENSKIN, FAC_KINGDOM);
     CHECK(f.units[7].type == U_GS_SHAMAN);
@@ -263,11 +264,11 @@ static void test_infection_and_heal(void)
     place(&g, 8, 9, 2);
     activate(&g, 4);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
-    CHECK(g.units[8].infected && g.units[8].hp == 15);
+    CHECK(g.units[8].infected && g.units[8].hp == 10);
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 15); /* 啟動時不再扣血 */
+    CHECK(g.units[8].hp == 10); /* 啟動時不再扣血 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);

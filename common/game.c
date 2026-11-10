@@ -11,10 +11,10 @@
 
 /*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 17, 3, 3, 8, D(1, 6, 0), 6, D(2, 6, 0), SK_CHARGE, 0, 2},
-    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 12, 2, 6, 6, D(1, 4, 1), 12, D(1, 3, 0), SK_AIM, 0, 2},
-    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 13, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_HEAL, 0, 2},
-    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 13, 4, 4, 9, D(1, 6, 0), 10, D(1, 4, 0), SK_MARK, 0, 2},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 12, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
+    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 7, 2, 6, 5, D(1, 6, 2), 10, D(1, 4, 0), SK_AIM, 0, 2},
+    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 8, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 1), SK_HEAL, 0, 2},
+    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 8, 4, 4, 8, D(1, 6, 1), 8, D(1, 6, 0), SK_MARK, 0, 2},
 
     [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 13, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
     [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
@@ -72,7 +72,7 @@ const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
 };
 
 const char *const FACTION_DESC[FACTION_COUNT] = {
-    [FAC_KINGDOM] = "王國遊騎隊：4 人，每人一個專屬技能",
+    [FAC_KINGDOM] = "王國遊騎隊：4 名精英，每人一個專屬技能；聖甲（受到的攻擊傷害 −1，最少 1）",
     [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可以射擊兩次或近戰兩次）",
     [FAC_GREENSKIN] = "綠皮戰幫：怒氣（每次啟動的第一次攻擊沒中，自動重擲一次）、衝鋒（先移動再近戰，傷害 +2）",
     [FAC_PLAGUE] = "腐沼教團：感染（打中就感染：受到的攻擊傷害 +2，治療才會解除）、腐皮（單次 3 點以上的傷害減 1）",
@@ -495,6 +495,8 @@ int final_damage(const GameState *g, int attacker, int target, AttackKind kind, 
         d += 2; /* 感染：受到的攻擊傷害 +2 */
     if (faction_of(g, target) == FAC_PLAGUE && d >= 3)
         d -= 1; /* 腐皮 */
+    if (faction_of(g, target) == FAC_KINGDOM && d > 1)
+        d -= 1; /* 聖甲：受到的攻擊傷害 −1，最少 1 */
     return d;
 }
 
