@@ -237,7 +237,7 @@ static void describe_event(Session *s, const Event *e)
         add_log(s, "時間到：%s 的行動自動結束", unit_label(g, e->unit));
         break;
     case EV_ROUND:
-        add_log(s, "第 %d 回合結束，比分 %d : %d", e->round, e->score0, e->score1);
+        add_log(s, "第 %d 回合結束，比分 %d : %d（含擊殺分）", e->round, e->score0 + kill_points(g, 0), e->score1 + kill_points(g, 1));
         break;
     case EV_GAME_OVER:
         if (e->winner_seat < 0)

@@ -416,15 +416,26 @@ int timeout_unit(const GameState *g)
     return -1;
 }
 
-int objective_owner(const GameState *g, int i)
+int objective_in_zone(const GameState *g, int i, int x, int y)
 {
-    int count[NUM_SEATS] = {0, 0};
+    return distance(x, y, g->map.obj_x[i], g->map.obj_y[i]) <= OBJ_RANGE;
+}
+
+void objective_control(const GameState *g, int i, int ctrl[NUM_SEATS])
+{
+    ctrl[0] = ctrl[1] = 0;
     for (int u = 0; u < NUM_UNITS; u++) {
         const Unit *un = &g->units[u];
-        if (unit_alive(un) && distance(un->x, un->y, g->map.obj_x[i], g->map.obj_y[i]) <= 1)
-            count[un->owner_seat] += stats_of(un)->ctrl; /* 控制值 */
+        if (unit_alive(un) && objective_in_zone(g, i, un->x, un->y))
+            ctrl[un->owner_seat] += stats_of(un)->ctrl;
     }
-    return count[0] > count[1] ? 0 : count[1] > count[0] ? 1 : -1;
+}
+
+int objective_owner(const GameState *g, int i)
+{
+    int c[NUM_SEATS];
+    objective_control(g, i, c);
+    return c[0] > c[1] ? 0 : c[1] > c[0] ? 1 : -1;
 }
 
 /* 有沒有 passive 能力的友軍（seat 一方、不含 except）在 (x,y) 的 range 以內 */

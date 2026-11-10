@@ -395,15 +395,50 @@ static void draw_terrain(const GameState *g)
         }
 }
 
+static const Color OBJ_NEUTRAL = {235, 235, 235, 255};
+
+/* 滑鼠指到的據點：指到據點那一格，或指到範圍內沒有單位的格子 */
+static int hover_objective(const GameState *g)
+{
+    if (hover_x < 0)
+        return -1;
+    for (int i = 0; i < g->map.obj_n; i++)
+        if (hover_x == g->map.obj_x[i] && hover_y == g->map.obj_y[i])
+            return i;
+    if (unit_at(g, hover_x, hover_y) >= 0)
+        return -1; /* 指到單位時看單位卡就好 */
+    for (int i = 0; i < g->map.obj_n; i++)
+        if (objective_in_zone(g, i, hover_x, hover_y))
+            return i;
+    return -1;
+}
+
 static void draw_objectives3d(const GameState *g)
 {
+    int hov = hover_objective(g);
+    /* 範圍：周圍 1 格的地板染成目前會佔領的那一方的顏色，滑鼠指著時更明顯 */
+    rlDisableDepthMask();
+    for (int i = 0; i < g->map.obj_n; i++) {
+        int owner = objective_owner(g, i);
+        Color c = owner >= 0 ? SEAT_COLOR[owner] : (Color){240, 200, 60, 255}; /* 沒人佔：金色 */
+        float a = i == hov ? 0.55f : owner >= 0 ? 0.3f : 0.22f;
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++)
+                if (objective_in_zone(g, i, x, y) && g->map.tiles[y][x] != TILE_RIVER) {
+                    float h = tile_top(g, x, y) + 0.012f;
+                    DrawCube((Vector3){x + 0.5f, h, y + 0.5f}, 0.96f, 0.015f, 0.96f, Fade(c, a));
+                    if (i == hov)
+                        DrawCubeWires((Vector3){x + 0.5f, h, y + 0.5f}, 0.96f, 0.015f, 0.96f, c);
+                }
+    }
+    rlEnableDepthMask();
     for (int i = 0; i < g->map.obj_n; i++) {
         int x = g->map.obj_x[i], y = g->map.obj_y[i];
         int owner = objective_owner(g, i);
-        Color flag = owner >= 0 ? SEAT_COLOR[owner] : (Color){235, 235, 235, 255};
+        Color flag = owner >= 0 ? SEAT_COLOR[owner] : OBJ_NEUTRAL;
         Vector3 base = {x + 0.5f, tile_top(g, x, y), y + 0.5f};
-        DrawCylinder(base, 0.4f, 0.42f, 0.04f, 20, (Color){245, 232, 190, 255});
-        DrawCylinderWires(base, 0.4f, 0.42f, 0.04f, 20, (Color){150, 130, 90, 255});
+        DrawCylinder(base, 0.4f, 0.42f, 0.04f, 20, owner >= 0 ? ColorBrightness(flag, 0.35f) : (Color){245, 232, 190, 255});
+        DrawCylinderWires(base, 0.4f, 0.42f, 0.04f, 20, owner >= 0 ? flag : (Color){150, 130, 90, 255});
         Vector3 pole = {base.x + 0.25f, base.y, base.z - 0.25f};
         DrawCylinder(pole, 0.025f, 0.025f, 0.9f, 6, (Color){70, 70, 70, 255});
         shaded_box((Vector3){pole.x - 0.17f, pole.y + 0.78f, pole.z}, 0.32f, 0.2f, 0.03f, flag);
@@ -623,9 +658,99 @@ static void draw_fx3d(Session *s)
 }
 
 /* 畫完 3D 之後，在螢幕上補 2D 的編號、血條、命中率 */
+static const char *seat_name(const Session *s, int seat); /* 下面定義 */
+
+/* 每個據點頭上的小牌子：雙方控制值，例如「2 : 1」 */
+static void draw_objective_badges(const GameState *g)
+{
+    for (int i = 0; i < g->map.obj_n; i++) {
+        int x = g->map.obj_x[i], y = g->map.obj_y[i];
+        int c[NUM_SEATS];
+        objective_control(g, i, c);
+        Vector2 p = GetWorldToScreenEx((Vector3){x + 0.5f, tile_top(g, x, y) + 1.15f, y + 0.5f}, cam, VIEW_W, VIEW_H);
+        p.x += BOARD_X;
+        p.y += BOARD_Y;
+        char a[8], b[8];
+        snprintf(a, sizeof(a), "%d", c[0]);
+        snprintf(b, sizeof(b), "%d", c[1]);
+        float wa = text_w(a, 17), wb = text_w(b, 17), wc = text_w(":", 17);
+        float w = wa + wb + wc + 14;
+        int owner = c[0] > c[1] ? 0 : c[1] > c[0] ? 1 : -1;
+        Color edge = owner >= 0 ? SEAT_COLOR[owner] : (Color){160, 160, 160, 255};
+        Rectangle r = {p.x - w / 2 - 6, p.y - 12, w + 12, 22};
+        DrawRectangleRounded(r, 0.45f, 6, Fade(BLACK, 0.7f));
+        DrawRectangleRoundedLinesEx(r, 0.45f, 6, 1.5f, edge);
+        float tx = r.x + 9;
+        text(a, tx, p.y - 11, 17, ColorBrightness(SEAT_COLOR[0], 0.45f));
+        text(":", tx + wa + 5, p.y - 11, 17, DIM);
+        text(b, tx + wa + wc + 10, p.y - 11, 17, ColorBrightness(SEAT_COLOR[1], 0.45f));
+    }
+}
+
+/* 滑鼠指著據點時，在滑鼠旁邊顯示誰在搶、誰會佔領 */
+static void draw_objective_tip(Session *s)
+{
+    const GameState *g = &s->g;
+    int i = hover_objective(g);
+    if (i < 0)
+        return;
+    int c[NUM_SEATS];
+    objective_control(g, i, c);
+    int owner = objective_owner(g, i);
+    char lines[2][160];
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        int n = snprintf(lines[seat], sizeof(lines[seat]), "%s %d", seat_name(s, seat), c[seat]);
+        int first = 1;
+        for (int u = seat * UNITS_PER_SEAT; u < (seat + 1) * UNITS_PER_SEAT && n < 140; u++) {
+            const Unit *un = &g->units[u];
+            if (!unit_alive(un) || !objective_in_zone(g, i, un->x, un->y))
+                continue;
+            n += snprintf(lines[seat] + n, sizeof(lines[seat]) - n, "%s%s%d+%d", first ? "（" : "、", unit_glyph(un->type), u,
+                          stats_of(un)->ctrl);
+            first = 0;
+        }
+        if (!first)
+            snprintf(lines[seat] + n, sizeof(lines[seat]) - n, "）");
+    }
+    char verdict[96];
+    if (owner >= 0)
+        snprintf(verdict, sizeof(verdict), "照現在的站位：%s佔領，回合結束 +1 分", owner == s->seat ? "你" : "對手");
+    else if (c[0] == 0)
+        snprintf(verdict, sizeof(verdict), "照現在的站位：沒人佔領");
+    else
+        snprintf(verdict, sizeof(verdict), "照現在的站位：控制值相同，沒人佔領");
+    const char *rule = "回合結束時，據點和周圍 1 格內控制值總和高的一方得 1 分";
+
+    float w = text_w(rule, 15);
+    for (int k = 0; k < 2; k++)
+        if (text_w(lines[k], 17) > w)
+            w = text_w(lines[k], 17);
+    if (text_w(verdict, 17) > w)
+        w = text_w(verdict, 17);
+    w += 24;
+    float h = 128;
+    Vector2 m = GetMousePosition();
+    float x = m.x + 18, y = m.y + 18;
+    if (x + w > BOARD_X + VIEW_W)
+        x = m.x - w - 12;
+    if (y + h > BOARD_Y + VIEW_H)
+        y = m.y - h - 12;
+    Color edge = owner >= 0 ? SEAT_COLOR[owner] : (Color){170, 170, 170, 255};
+    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.08f, 6, Fade((Color){14, 16, 22, 255}, 0.94f));
+    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.08f, 6, 2, edge);
+    text("據點", x + 12, y + 8, 20, (Color){255, 220, 80, 255});
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        DrawRectangle((int)x + 12, (int)(y + 40 + seat * 24), 10, 18, SEAT_COLOR[seat]);
+        text(lines[seat], x + 28, y + 38 + seat * 24, 17, TEXT);
+    }
+    text(verdict, x + 12, y + 88, 17, owner >= 0 ? ColorBrightness(edge, 0.4f) : TEXT);
+    text(rule, x + 12, y + 108, 15, DIM);
+}
+
 static void draw_overlay2d(Session *s)
 {
     GameState *g = &s->g;
+    draw_objective_badges(g);
     for (int i = 0; i < NUM_UNITS; i++) {
         Unit *u = &g->units[i];
         if (!unit_alive(u))
@@ -854,6 +979,7 @@ static void draw_board(Session *s, int flash)
     draw_floats(s);
     draw_dice_panel(s);
     draw_round_banner(s);
+    draw_objective_tip(s);
     text("← → 旋轉視角    ↑ ↓ 調整俯角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 

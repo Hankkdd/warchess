@@ -277,6 +277,9 @@ int game_round_over(const GameState *g);
 int seat_wiped_out(const GameState *g, int seat);
 int timeout_unit(const GameState *g); /* 逾時要結束誰；反擊中沒選人時回傳 -1（改送 PASS） */
 int objective_owner(const GameState *g, int i);
+#define OBJ_RANGE 1 /* 據點周圍幾格內的隊員算數 */
+int objective_in_zone(const GameState *g, int i, int x, int y); /* (x,y) 在第 i 個據點的範圍內 */
+void objective_control(const GameState *g, int i, int ctrl[NUM_SEATS]); /* 範圍內雙方的控制值總和 */
 int attack_need(const GameState *g, int attacker, int target, AttackKind kind);
 int attack_mode(const GameState *g, int attacker, int target, AttackKind kind); /* +1 優勢、-1 劣勢 */
 void round_scores(const GameState *g, int score[NUM_SEATS]);
