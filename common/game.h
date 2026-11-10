@@ -147,6 +147,8 @@ typedef struct {
 } FactionInfo;
 
 extern const UnitStats UNIT_STATS[UNIT_TYPE_COUNT];
+extern const char *const UNIT_DESC[UNIT_TYPE_COUNT];   /* 兵種能力的說明（畫面用） */
+extern const char *const FACTION_DESC[FACTION_COUNT];  /* 陣營特性的說明（畫面用） */
 extern const FactionInfo FACTIONS[FACTION_COUNT];
 extern const Dice HEAL_DICE;    /* 牧師治療 */
 extern const Dice EXPLODE_DICE; /* 自爆哥布林 */

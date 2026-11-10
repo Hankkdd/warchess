@@ -37,6 +37,37 @@ const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
     [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 7, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
 };
 
+const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
+    [U_SWORDSMAN] = "衝鋒（技能，2 點）：移動力 +2 走到敵人旁邊，接一次近戰",
+    [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊傷害加倍",
+    [U_PRIEST] = "治療（技能，1 點）：相鄰隊友回 1d6+2 血，並解除感染",
+    [U_RANGER] = "標記（技能，1 點）：射程內一名敵人到回合結束前，全隊攻擊它都取得優勢",
+    [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2",
+    [U_DW_SHIELD] = "盾牆（被動）：相鄰的隊友被射擊時，射擊方劣勢。不能射擊",
+    [U_DW_GUNNER] = "齊射（被動）：同一次啟動的第二發射擊，命中門檻 −2",
+    [U_DW_RUNESMITH] = "刻印（技能，1 點）：相鄰隊友本回合下次攻擊傷害 +3",
+    [U_DW_BERSERKER] = "狂斧（被動）：近戰命中時，目標旁邊的另一名敵人也受 1 點傷害。不能射擊",
+    [U_GS_WARBOSS] = "戰嚎（技能，1 點，每回合一次）：2 格內的隊友本回合移動 +1",
+    [U_GS_GOBLIN] = "引爆（技能，1 點）：周圍 1 格（含斜角）所有單位受 1d6+2 傷害，連自己人也會炸到；自己陣亡。控制值 0",
+    [U_GS_AXE] = "沒有技能；吃綠皮的衝鋒加成（先移動再近戰，傷害 +2）。不能射擊",
+    [U_GS_SPEAR] = "穿刺（被動）：射擊無視掩體",
+    [U_GS_TROLL] = "再生（被動）：每次啟動開始時回 2 血。不能射擊",
+    [U_GS_SHAMAN] = "狂熱（技能，1 點，每回合一次）：全隊怒氣 +2",
+    [U_PL_PRIEST] = "散播（技能，1 點，每回合一次）：2 格內所有敵人感染",
+    [U_PL_HULK] = "膿皮（被動）：近戰攻擊它的敵人會被感染。不能射擊",
+    [U_PL_BANNER] = "腐臭（被動）：2 格內的敵人命中門檻 +2。不能射擊",
+    [U_PL_ARCHER] = "沒有技能；射程長，打中就讓目標感染",
+    [U_PL_LEECH] = "汲取（技能，1 點）：射程內一名感染的敵人受 1d4+1 傷害，自己或相鄰隊友裡缺血最多的回等量的血",
+    [U_PL_ASSASSIN] = "處決（被動）：攻擊感染的目標，傷害 +2。不能射擊",
+};
+
+const char *const FACTION_DESC[FACTION_COUNT] = {
+    [FAC_KINGDOM] = "王國遊騎隊：4 人，每人一個專屬技能",
+    [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可射擊或近戰兩次）、頑強（不受重傷影響）",
+    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（擲出 18 以上存 1 點，沒中時自動花 1 點重擲）、衝鋒（先移動再近戰傷害 +2）",
+    [FAC_PLAGUE] = "腐沼教團：感染（打中就感染，每次啟動扣 1 血）、腐皮（單次 3 點以上的傷害減 1）",
+};
+
 const FactionInfo FACTIONS[FACTION_COUNT] = {
     [FAC_KINGDOM] = {"KINGDOM", "王國遊騎隊", 4, {U_SWORDSMAN, U_LONGBOW, U_PRIEST, U_RANGER}},
     [FAC_DWARF] = {"DWARF", "矮人鐵衛", 5, {U_DW_SHIELD, U_DW_CAPTAIN, U_DW_GUNNER, U_DW_RUNESMITH, U_DW_BERSERKER}},

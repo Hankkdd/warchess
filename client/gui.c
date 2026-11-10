@@ -203,6 +203,7 @@ typedef enum {
 } ActMode;
 
 static ActMode mode = MODE_MOVE;
+static int pick_pending = -1; /* 點一次只是選取（看單位卡），再點一次（或按空白鍵）才啟動 */
 static int mode_unit = -1; /* 換人啟動時把模式重設成移動 */
 
 /* 命中機率（百分比），已算進優勢劣勢 */
@@ -444,6 +445,10 @@ static void draw_unit3d(Session *s, int i, int flash)
 
     if (i == g->active_unit)
         DrawCylinder((Vector3){b.x, b.y + 0.005f, b.z}, 0.42f, 0.42f, 0.02f, 24, (Color){255, 220, 80, 255});
+    if (i == pick_pending) /* 選取中：白色的雙圈 */
+        for (int k = 0; k < 2; k++)
+            DrawCircle3D((Vector3){b.x, b.y + 0.04f + k * 0.02f, b.z}, 0.5f + k * 0.04f,
+                         (Vector3){1, 0, 0}, 90, WHITE);
     if (can_pick(s, i)) { /* 可以啟動：腳下一圈會呼吸的綠環 */
         float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 5);
         DrawCylinder((Vector3){b.x, b.y + 0.004f, b.z}, 0.44f, 0.44f, 0.02f, 24,
@@ -620,7 +625,7 @@ static void draw_overlay2d(Session *s)
         float w = text_w(label, 16);
         DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
         text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
-        if (can_pick(s, i)) { /* 頭上跳動的箭頭 */
+        if (can_pick(s, i) && pick_pending < 0) { /* 頭上跳動的箭頭（選取後就不畫，比較清楚） */
             float bob = 4 * sinf((float)GetTime() * 6);
             Vector2 tip = {p.x, p.y - 26 + bob};
             DrawTriangle((Vector2){tip.x - 9, tip.y - 12}, tip, (Vector2){tip.x + 9, tip.y - 12},
@@ -941,9 +946,101 @@ static void draw_round_banner(Session *s)
     text(hint, x + w / 2 - text_w(hint, 15) / 2, y + h - 26, 15, Fade(DIM, alpha));
 }
 
+/* 自動換行地畫一段文字，回傳用掉的高度 */
+static float draw_wrapped(const char *str, float x, float y, float maxw, float size, Color c)
+{
+    char line[256];
+    size_t ln = 0;
+    float h = 0;
+    const unsigned char *p = (const unsigned char *)str;
+    while (*p) {
+        int len = p[0] < 0x80 ? 1 : p[0] < 0xE0 ? 2 : p[0] < 0xF0 ? 3 : 4;
+        if (ln + (size_t)len >= sizeof(line))
+            break;
+        memcpy(line + ln, p, (size_t)len);
+        line[ln + len] = '\0';
+        if (text_w(line, size) > maxw && ln > 0) { /* 放不下：先畫前面的，這個字換到下一行 */
+            line[ln] = '\0';
+            text(line, x, y + h, size, c);
+            h += size + 4;
+            ln = 0;
+            continue;
+        }
+        ln += (size_t)len;
+        p += len;
+    }
+    if (ln > 0) {
+        line[ln] = '\0';
+        text(line, x, y + h, size, c);
+        h += size + 4;
+    }
+    return h;
+}
+
+static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
+
+/* 單位卡：數值、能力說明、陣營特性、目前狀態 */
+static void draw_unit_card(Session *s, int i, float x, float y, float w)
+{
+    GameState *g = &s->g;
+    const Unit *u = &g->units[i];
+    const UnitStats *st = stats_of(u);
+    char buf[160];
+    float h0 = y;
+    DrawRectangleRounded((Rectangle){x - 8, y - 6, w + 12, 196}, 0.06f, 6, (Color){32, 36, 46, 255});
+    DrawRectangleRoundedLinesEx((Rectangle){x - 8, y - 6, w + 12, 196}, 0.06f, 6, 1.5f, SEAT_COLOR[u->owner_seat]);
+
+    snprintf(buf, sizeof(buf), "%s%d %s", unit_glyph(u->type), i, st->label);
+    text(buf, x, y, 21, TEXT);
+    snprintf(buf, sizeof(buf), "血 %d／%d", unit_alive(u) ? u->hp : 0, st->max_hp);
+    text(buf, x + w - text_w(buf, 18), y + 2, 18, u->hp * 2 < st->max_hp ? (Color){240, 170, 40, 255} : TEXT);
+    y += 28;
+
+    char shoot[48], melee[48];
+    if (st->range > 0)
+        snprintf(shoot, sizeof(shoot), "射擊 %d+ %dd%d%s", st->shoot_need, st->shoot_dmg.n, st->shoot_dmg.sides,
+                 st->shoot_dmg.bonus ? (st->shoot_dmg.bonus == 1 ? "+1" : st->shoot_dmg.bonus == 2 ? "+2" : "+3") : "");
+    else
+        snprintf(shoot, sizeof(shoot), "不能射擊");
+    if (st->melee_need > 0)
+        snprintf(melee, sizeof(melee), "近戰 %d+ %dd%d%s", st->melee_need, st->melee_dmg.n, st->melee_dmg.sides,
+                 st->melee_dmg.bonus ? (st->melee_dmg.bonus == 1 ? "+1" : st->melee_dmg.bonus == 2 ? "+2" : "+3") : "");
+    else
+        snprintf(melee, sizeof(melee), "不能近戰");
+    snprintf(buf, sizeof(buf), "移動 %d  射程 %d  控制 %d", st->move, st->range, st->ctrl);
+    text(buf, x, y, 16, (Color){200, 210, 230, 255});
+    y += 20;
+    snprintf(buf, sizeof(buf), "%s ｜ %s", shoot, melee);
+    text(buf, x, y, 16, (Color){200, 210, 230, 255});
+    y += 24;
+
+    y += draw_wrapped(UNIT_DESC[u->type], x, y, w, 15, (Color){255, 220, 120, 255});
+    y += 2;
+    y += draw_wrapped(FACTION_DESC[g->faction[u->owner_seat]], x, y, w, 14, DIM);
+
+    /* 目前狀態 */
+    char st_line[96] = "";
+    if (!unit_alive(u))
+        strcat(st_line, "陣亡 ");
+    if (u->infected)
+        strcat(st_line, "感染 ");
+    if (u->marked)
+        strcat(st_line, "被標記 ");
+    if (unit_alive(u) && is_injured(g, i))
+        strcat(st_line, "重傷 ");
+    if (u->buff_need)
+        strcat(st_line, "號令中 ");
+    if (u->buff_dmg)
+        strcat(st_line, "刻印中 ");
+    if (u->done)
+        strcat(st_line, "已行動 ");
+    if (st_line[0])
+        text(st_line, x, h0 + 168, 15, (Color){255, 140, 120, 255});
+}
+
 static void draw_panel(Session *s)
 {
-    float x = PANEL_X, y = BOARD_Y;
+    float x = PANEL_X, y = BOARD_Y, w = WIN_W - PANEL_X - 20;
     char buf[128];
     GameState *g = &s->g;
 
@@ -953,48 +1050,76 @@ static void draw_panel(Session *s)
     if (s->room_id > 0) {
         snprintf(buf, sizeof(buf), "房間 %d · 席位 %d（%s）· 對手 %s", s->room_id, s->seat, s->seat == 0 ? "藍" : "紅",
                  s->opponent[0] ? s->opponent : "（等待中）");
-        text(buf, x, y, 18, DIM);
-        y += 30;
+        text(buf, x, y, 16, DIM);
+        y += 24;
     }
 
     if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
+        Vector2 mp = GetMousePosition();
+        panel_hover = -1;
         for (int seat = 0; seat < NUM_SEATS; seat++) {
             char fh[64];
             snprintf(fh, sizeof(fh), "%s%s", FACTIONS[g->faction[seat]].label, seat == s->seat ? "（你）" : "");
-            text(fh, x, y, 17, SEAT_COLOR[seat]);
+            text(fh, x, y, 16, SEAT_COLOR[seat]);
             if (g->faction[seat] == FAC_GREENSKIN) {
                 char rg[32];
                 snprintf(rg, sizeof(rg), "怒氣 %d／%d", g->rage[seat], MAX_RAGE);
-                text(rg, x + 200, y, 17, (Color){255, 120, 80, 255});
+                text(rg, x + 200, y, 16, (Color){255, 120, 80, 255});
             }
-            y += 21;
+            y += 19;
             for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
                 Unit *u = &g->units[i];
                 if (!u->present)
                     continue; /* 人少的陣營後面是空位 */
                 const UnitStats *st = &UNIT_STATS[u->type];
+                Rectangle row = {x, y, w, 17};
+                if (CheckCollisionPointRec(mp, row)) {
+                    panel_hover = i;
+                    DrawRectangleRec(row, (Color){50, 56, 70, 255});
+                }
                 if (unit_alive(u))
                     snprintf(buf, sizeof(buf), "%s%d %s  血 %d/%d%s%s%s", unit_glyph(u->type), i, st->label, u->hp,
                              st->max_hp, u->infected ? "  感染" : "", u->marked ? "  被標記" : "",
                              u->done ? "  已動" : "");
                 else
                     snprintf(buf, sizeof(buf), "%s%d %s  陣亡", unit_glyph(u->type), i, st->label);
-                DrawRectangle((int)x, (int)y + 4, 10, 10, SEAT_COLOR[seat]);
-                text(buf, x + 16, y, 16, unit_alive(u) ? TEXT : DIM);
-                y += 19;
+                DrawRectangle((int)x, (int)y + 4, 9, 9, SEAT_COLOR[seat]);
+                text(buf, x + 14, y, 15, unit_alive(u) ? TEXT : DIM);
+                y += 17;
             }
-            y += 6;
+            y += 4;
         }
+
+        /* 單位卡：滑鼠指到的（棋盤或列表）→ 選取中的 → 啟動中的 */
+        int card = panel_hover;
+        if (card < 0 && hover_x >= 0)
+            card = unit_at(g, hover_x, hover_y);
+        if (card < 0)
+            card = pick_pending;
+        if (card < 0)
+            card = g->active_unit;
+        y += 8;
+        if (card >= 0 && g->units[card].present) {
+            draw_unit_card(s, card, x + 8, y, w - 16);
+        } else {
+            text("把滑鼠移到單位上，看它的數值與能力", x, y + 4, 15, DIM);
+        }
+        y += 200;
         if (g->active_unit >= 0) {
             snprintf(buf, sizeof(buf), "啟動中：%s%d %s，剩 %d 點%s", unit_glyph(g->units[g->active_unit].type),
                      g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->ap,
                      g->aimed ? "，已瞄準" : "");
-            text(buf, x, y, 19, (Color){255, 220, 80, 255});
+            text(buf, x, y, 17, (Color){255, 220, 80, 255});
+            y += 22;
+        } else if (pick_pending >= 0) {
+            snprintf(buf, sizeof(buf), "再點一次 %s%d（或按空白鍵）啟動", unit_glyph(g->units[pick_pending].type),
+                     pick_pending);
+            text(buf, x, y, 17, (Color){120, 255, 150, 255});
+            y += 22;
         }
-        y += 28;
-        for (int i = 0; i < s->log_n && i < 6; i++) {
-            text(s->log[i], x, y, 16, i == 0 ? TEXT : DIM);
-            y += 20;
+        for (int i = 0; i < s->log_n && i < 3; i++) {
+            text(s->log[i], x, y, 15, i == 0 ? TEXT : DIM);
+            y += 18;
         }
     }
 
@@ -1075,6 +1200,54 @@ static void room_ui(Session *s)
 }
 
 /* 動作列：移動 / 射擊 / 近戰 / 技能 / 結束 / 投降，也可以按 1–4、E */
+/* 啟動中的隊員現在能不能做這種動作（用來把按鈕變灰） */
+static int action_available(Session *s, ActMode m)
+{
+    GameState *g = &s->g;
+    int me = g->active_unit, seat = s->seat;
+    if (!session_can_act(s))
+        return 0;
+    static const int dx[] = {1, -1, 0, 0}, dy[] = {0, 0, 1, -1};
+    const Unit *u = &g->units[me];
+    switch (m) {
+    case MODE_MOVE: /* 只看四個鄰格就夠判斷「走得動」 */
+        for (int k = 0; k < 4; k++)
+            if (validate_move(g, seat, me, u->x + dx[k], u->y + dy[k]) == OK)
+                return 1;
+        return 0;
+    case MODE_SHOOT:
+    case MODE_MELEE:
+        for (int t = 0; t < NUM_UNITS; t++)
+            if ((m == MODE_SHOOT ? validate_shoot(g, seat, me, t) : validate_melee(g, seat, me, t)) == OK)
+                return 1;
+        return 0;
+    case MODE_SKILL:
+        switch (stats_of(u)->skill) {
+        case SK_NONE:
+            return 0;
+        case SK_AIM:
+            return validate_aim(g, seat, me) == OK;
+        case SK_WARCRY:
+        case SK_EXPLODE:
+        case SK_FRENZY:
+        case SK_SPREAD:
+            return validate_skill(g, seat, me, -1) == OK;
+        default: /* 要選對象的技能：有任何合法的對象就算能用 */
+            for (int t = 0; t < NUM_UNITS; t++) {
+                int x, y;
+                Skill sk = stats_of(u)->skill;
+                if ((sk == SK_CHARGE && session_charge_spot(s, t, &x, &y)) ||
+                    (sk == SK_HEAL && validate_heal(g, seat, me, t) == OK) ||
+                    (sk == SK_MARK && validate_mark(g, seat, me, t) == OK) ||
+                    (sk != SK_CHARGE && sk != SK_HEAL && sk != SK_MARK && validate_skill(g, seat, me, t) == OK))
+                    return 1;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
 static void action_bar(Session *s)
 {
     GameState *g = &s->g;
@@ -1082,6 +1255,13 @@ static void action_bar(Session *s)
     if (g->active_unit != mode_unit) {
         mode_unit = g->active_unit;
         mode = MODE_MOVE;
+    }
+    if (can && !action_available(s, mode)) { /* 目前的模式不能用了（例如射完一發）：換到第一個能用的 */
+        for (int i = 0; i < 3; i++)
+            if (action_available(s, (ActMode)i)) {
+                mode = (ActMode)i;
+                break;
+            }
     }
 
     float x = BOARD_X, y = BOARD_Y + VIEW_H + 12, w = 112, h = 40, gap = 8;
@@ -1094,10 +1274,11 @@ static void action_bar(Session *s)
 
     for (int i = 0; i < 4; i++) {
         Rectangle r = {x + i * (w + gap), y, w, h};
-        if (can && (int)mode == i)
+        if (can && (int)mode == i && action_available(s, (ActMode)i))
             DrawRectangleRounded((Rectangle){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 0.3f, 6,
                                  (Color){255, 220, 80, 255});
-        if (button(labels[i], r, can) || (can && IsKeyPressed(KEY_ONE + i))) {
+        int ok = action_available(s, (ActMode)i); /* 做不了的動作變灰、不能按 */
+        if (button(labels[i], r, ok) || (ok && IsKeyPressed(KEY_ONE + i))) {
             mode = (ActMode)i;
             /* 不用選目標的技能，按下去就送 */
             Skill sk_now = mode == MODE_SKILL ? stats_of(&g->units[g->active_unit])->skill : SK_NONE;
@@ -1127,6 +1308,13 @@ static void play_input(Session *s)
     GameState *g = &s->g;
     action_bar(s);
 
+    if (!session_my_turn(s) || g->active_unit != -1)
+        pick_pending = -1; /* 不是選人的時候就清掉選取 */
+    else if (pick_pending >= 0 && (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER))) {
+        session_activate(s, pick_pending);
+        pick_pending = -1;
+        return;
+    }
     if (!session_my_turn(s) || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         return;
     if (hover_x < 0)
@@ -1135,8 +1323,14 @@ static void play_input(Session *s)
     int who = unit_at(g, x, y);
 
     if (g->active_unit == -1) {
-        if (who >= 0)
-            session_activate(s, who);
+        if (who >= 0 && who == pick_pending) {
+            session_activate(s, who); /* 第二次點同一名：確認 */
+            pick_pending = -1;
+        } else if (who >= 0 && validate_activate(g, s->seat, who) == OK) {
+            pick_pending = who; /* 第一次點：只選取 */
+        } else {
+            pick_pending = -1;
+        }
         return;
     }
     switch (mode) {
