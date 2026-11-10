@@ -13,20 +13,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TILE 84
+#define TILE 72
 #define BOARD_X 20
 #define BOARD_Y 64
 #define PANEL_X (BOARD_X + MAP_W * TILE + 24)
-#define WIN_W (PANEL_X + 340)
-#define WIN_H (BOARD_Y + MAP_H * TILE + 40)
+#define WIN_W (PANEL_X + 380)
+#define WIN_H (BOARD_Y + MAP_H * TILE + 110)
 
 static const Color BG = {24, 26, 32, 255};
-static const Color PLAIN = {214, 206, 180, 255};
-static const Color PLAIN_ALT = {204, 196, 170, 255};
-static const Color WALL = {70, 64, 58, 255};
+static const Color TILE_COLOR[TILE_TYPE_COUNT] = {
+    [TILE_PLAIN] = {214, 206, 180, 255},
+    [TILE_FOREST] = {104, 150, 90, 255},
+    [TILE_MOUNTAIN] = {150, 130, 110, 255},
+    [TILE_RIVER] = {80, 140, 200, 255},
+};
 static const Color SEAT_COLOR[NUM_SEATS] = {{52, 120, 220, 255}, {214, 64, 64, 255}};
 static const Color MOVE_HINT = {80, 200, 120, 150};
 static const Color SHOOT_HINT = {255, 70, 70, 255};
+static const Color HEAL_HINT = {90, 230, 120, 255};
+static const Color MARK_HINT = {255, 210, 60, 255};
 static const Color TEXT = {235, 235, 235, 255};
 static const Color DIM = {150, 150, 160, 255};
 
@@ -187,15 +192,125 @@ static Rectangle tile_rect(int x, int y)
     return (Rectangle){(float)(BOARD_X + x * TILE), (float)(BOARD_Y + y * TILE), TILE, TILE};
 }
 
-static int unit_at(const GameState *g, int x, int y)
+static const char TYPE_CHAR[UNIT_TYPE_COUNT] = {'A', 'S', 'M', 'R'};
+static const char *SKILL_NAME[UNIT_TYPE_COUNT] = {"衝鋒", "瞄準", "治療", "標記"};
+
+/* ---- 動作模式：先選要做什麼，再點目標 ---- */
+
+typedef enum {
+    MODE_MOVE = 0,
+    MODE_SHOOT,
+    MODE_MELEE,
+    MODE_SKILL,
+} ActMode;
+
+static ActMode mode = MODE_MOVE;
+static int mode_unit = -1; /* 換人啟動時把模式重設成移動 */
+
+/* 命中機率（百分比），已算進優勢劣勢 */
+static int hit_chance(const GameState *g, int a, int t, AttackKind kind)
 {
-    for (int i = 0; i < NUM_UNITS; i++)
-        if (unit_alive(&g->units[i]) && g->units[i].x == x && g->units[i].y == y)
-            return i;
-    return -1;
+    int need = attack_need(g, a, t, kind);
+    float p = (float)(DICE_SIDES - need + 1) / DICE_SIDES;
+    int m = attack_mode(g, a, t, kind);
+    if (m > 0)
+        p = 1 - (1 - p) * (1 - p);
+    else if (m < 0)
+        p = p * p;
+    return (int)(p * 100 + 0.5f);
+}
+
+/* 這一格在目前模式下能不能點，以及要畫什麼顏色的框；回傳 0 表示不能點 */
+static int target_hint(Session *s, int who, Color *col, int *chance)
+{
+    GameState *g = &s->g;
+    int me = s->seat, act = g->active_unit;
+    *chance = -1;
+    if (!session_can_act(s) || who < 0)
+        return 0;
+    switch (mode) {
+    case MODE_SHOOT:
+        if (validate_shoot(g, me, act, who) != OK)
+            return 0;
+        *col = SHOOT_HINT;
+        *chance = hit_chance(g, act, who, ATK_SHOOT);
+        return 1;
+    case MODE_MELEE:
+        if (validate_melee(g, me, act, who) != OK)
+            return 0;
+        *col = SHOOT_HINT;
+        *chance = hit_chance(g, act, who, ATK_MELEE);
+        return 1;
+    case MODE_SKILL:
+        switch (g->units[act].type) {
+        case UNIT_ASSAULT: {
+            int x, y;
+            if (!session_charge_spot(s, who, &x, &y))
+                return 0;
+            *col = (Color){255, 140, 40, 255};
+            *chance = hit_chance(g, act, who, ATK_MELEE);
+            return 1;
+        }
+        case UNIT_MEDIC:
+            *col = HEAL_HINT;
+            return validate_heal(g, me, act, who) == OK;
+        case UNIT_SCOUT:
+            *col = MARK_HINT;
+            return validate_mark(g, me, act, who) == OK;
+        default:
+            return 0;
+        }
+    default:
+        return 0;
+    }
 }
 
 /* ---- 畫面 ---- */
+
+static void draw_tile(const GameState *g, int x, int y)
+{
+    Rectangle r = tile_rect(x, y);
+    Tile t = g->map.tiles[y][x];
+    Color c = TILE_COLOR[t];
+    if (t == TILE_PLAIN && (x + y) % 2)
+        c = ColorBrightness(c, -0.05f);
+    DrawRectangleRec(r, c);
+    float cx = r.x + TILE / 2.0f, cy = r.y + TILE / 2.0f;
+    if (t == TILE_FOREST) { /* 三棵小樹 */
+        for (int k = 0; k < 3; k++) {
+            float tx = r.x + 14 + k * 22, ty = r.y + (k == 1 ? 18 : 30);
+            DrawTriangle((Vector2){tx, ty}, (Vector2){tx - 9, ty + 18}, (Vector2){tx + 9, ty + 18},
+                         (Color){50, 100, 50, 255});
+        }
+    } else if (t == TILE_MOUNTAIN) {
+        DrawTriangle((Vector2){cx - 6, r.y + 12}, (Vector2){r.x + 8, r.y + TILE - 12},
+                     (Vector2){r.x + TILE - 16, r.y + TILE - 12}, (Color){110, 95, 80, 255});
+        DrawTriangle((Vector2){cx + 14, r.y + 26}, (Vector2){cx - 4, r.y + TILE - 12},
+                     (Vector2){r.x + TILE - 6, r.y + TILE - 12}, (Color){125, 108, 92, 255});
+    } else if (t == TILE_RIVER) {
+        for (int k = 0; k < 3; k++)
+            DrawLineEx((Vector2){r.x + 10, cy - 14 + k * 14}, (Vector2){r.x + TILE - 10, cy - 10 + k * 14}, 2,
+                       (Color){170, 210, 240, 200});
+    }
+}
+
+static void draw_objectives(const GameState *g)
+{
+    for (int i = 0; i < g->map.obj_n; i++) {
+        Rectangle r = tile_rect(g->map.obj_x[i], g->map.obj_y[i]);
+        Vector2 c = {r.x + TILE / 2.0f, r.y + TILE / 2.0f};
+        int owner = objective_owner(g, i);
+        Color ring = owner >= 0 ? SEAT_COLOR[owner] : (Color){90, 90, 90, 255};
+        /* 菱形 */
+        Vector2 top = {c.x, c.y - 26}, left = {c.x - 26, c.y}, bottom = {c.x, c.y + 26}, right = {c.x + 26, c.y};
+        DrawTriangle(top, left, right, (Color){250, 240, 200, 255});
+        DrawTriangle(left, bottom, right, (Color){250, 240, 200, 255});
+        DrawLineEx(top, left, 4, ring);
+        DrawLineEx(left, bottom, 4, ring);
+        DrawLineEx(bottom, right, 4, ring);
+        DrawLineEx(right, top, 4, ring);
+    }
+}
 
 static void draw_board(Session *s, int flash)
 {
@@ -205,16 +320,15 @@ static void draw_board(Session *s, int flash)
 
     for (int y = 0; y < MAP_H; y++)
         for (int x = 0; x < MAP_W; x++) {
-            Rectangle r = tile_rect(x, y);
-            Color c = g->map.tiles[y][x] == TILE_BLOCKED ? WALL : ((x + y) % 2 ? PLAIN_ALT : PLAIN);
-            DrawRectangleRec(r, c);
-            if (act >= 0 && validate_move(g, me, act, x, y) == OK)
-                DrawRectangleRec(r, MOVE_HINT);
+            draw_tile(g, x, y);
+            if (act >= 0 && mode == MODE_MOVE && validate_move(g, me, act, x, y) == OK)
+                DrawRectangleRec(tile_rect(x, y), MOVE_HINT);
         }
     for (int i = 0; i <= MAP_W; i++)
-        DrawLine(BOARD_X + i * TILE, BOARD_Y, BOARD_X + i * TILE, BOARD_Y + MAP_H * TILE, (Color){0, 0, 0, 60});
+        DrawLine(BOARD_X + i * TILE, BOARD_Y, BOARD_X + i * TILE, BOARD_Y + MAP_H * TILE, (Color){0, 0, 0, 50});
     for (int i = 0; i <= MAP_H; i++)
-        DrawLine(BOARD_X, BOARD_Y + i * TILE, BOARD_X + MAP_W * TILE, BOARD_Y + i * TILE, (Color){0, 0, 0, 60});
+        DrawLine(BOARD_X, BOARD_Y + i * TILE, BOARD_X + MAP_W * TILE, BOARD_Y + i * TILE, (Color){0, 0, 0, 50});
+    draw_objectives(g);
 
     for (int i = 0; i < NUM_UNITS; i++) {
         Unit *u = &g->units[i];
@@ -229,29 +343,32 @@ static void draw_board(Session *s, int flash)
             col = WHITE;
 
         if (i == g->active_unit)
-            DrawCircleV(c, 33, (Color){255, 220, 80, 255});
-        DrawCircleV(c, 28, col);
+            DrawCircleV(c, 29, (Color){255, 220, 80, 255});
+        DrawCircleV(c, 24, col);
         if (u->owner_seat == me)
-            DrawCircleLinesV(c, 28, WHITE);
+            DrawCircleLinesV(c, 24, WHITE);
         char label[8];
-        snprintf(label, sizeof(label), "%c%d", u->type == UNIT_SNIPER ? 'S' : 'A', i);
-        float w = text_w(label, 24);
-        text(label, c.x - w / 2, c.y - 12, 24, WHITE);
+        snprintf(label, sizeof(label), "%c%d", TYPE_CHAR[u->type], i);
+        float w = text_w(label, 20);
+        text(label, c.x - w / 2, c.y - 10, 20, WHITE);
+        if (u->marked) /* 被標記：右上角的準星 */
+            DrawCircleLinesV((Vector2){r.x + TILE - 12, r.y + 12}, 7, MARK_HINT);
 
-        /* 血條 */
         int max = UNIT_STATS[u->type].max_hp;
-        Rectangle bar = {r.x + 10, r.y + TILE - 12, TILE - 20, 6};
+        Rectangle bar = {r.x + 8, r.y + TILE - 10, TILE - 16, 5};
         DrawRectangleRec(bar, (Color){40, 40, 40, 200});
-        bar.width = (TILE - 20) * (float)u->hp / (float)max;
+        bar.width = (TILE - 16) * (float)u->hp / (float)max;
         DrawRectangleRec(bar, u->hp * 3 > max ? (Color){90, 220, 90, 255} : (Color){240, 170, 40, 255});
 
-        /* 可以射擊的敵人：紅框加上命中門檻 */
-        if (act >= 0 && validate_shoot(g, me, act, i) == OK) {
-            DrawRectangleLinesEx((Rectangle){r.x + 3, r.y + 3, TILE - 6, TILE - 6}, 4, SHOOT_HINT);
-            char need[16];
-            int n = shot_need(g, act, i);
-            snprintf(need, sizeof(need), "%d%%", (DICE_SIDES - n + 1) * 100 / DICE_SIDES);
-            text(need, r.x + 6, r.y + 4, 18, SHOOT_HINT);
+        Color hc;
+        int chance;
+        if (target_hint(s, i, &hc, &chance)) {
+            DrawRectangleLinesEx((Rectangle){r.x + 2, r.y + 2, TILE - 4, TILE - 4}, 4, hc);
+            if (chance >= 0) {
+                char pct[16];
+                snprintf(pct, sizeof(pct), "%d%%", chance);
+                text(pct, r.x + 5, r.y + 3, 16, hc);
+            }
         }
     }
 }
@@ -283,12 +400,10 @@ static void draw_panel(Session *s)
     text(buf, x, y, 22, TEXT);
     y += 30;
     if (s->room_id > 0) {
-        snprintf(buf, sizeof(buf), "房間 %d · 席位 %d（%s）", s->room_id, s->seat, s->seat == 0 ? "藍" : "紅");
-        text(buf, x, y, 20, DIM);
-        y += 26;
-        snprintf(buf, sizeof(buf), "對手：%s", s->opponent[0] ? s->opponent : "（等待中）");
-        text(buf, x, y, 20, DIM);
-        y += 34;
+        snprintf(buf, sizeof(buf), "房間 %d · 席位 %d（%s）· 對手 %s", s->room_id, s->seat, s->seat == 0 ? "藍" : "紅",
+                 s->opponent[0] ? s->opponent : "（等待中）");
+        text(buf, x, y, 18, DIM);
+        y += 30;
     }
 
     if (s->phase == PH_PLAYING || s->phase == PH_OVER) {
@@ -297,26 +412,27 @@ static void draw_panel(Session *s)
                 Unit *u = &g->units[i];
                 const UnitStats *st = &UNIT_STATS[u->type];
                 if (unit_alive(u))
-                    snprintf(buf, sizeof(buf), "%c%d %s  血 %d/%d  射程 %d%s", u->type == UNIT_SNIPER ? 'S' : 'A', i,
-                             u->type == UNIT_SNIPER ? "狙擊" : "突擊", u->hp, st->max_hp, st->range,
+                    snprintf(buf, sizeof(buf), "%c%d %s  血 %d/%d  移 %d 射 %d%s%s", TYPE_CHAR[u->type], i, st->label,
+                             u->hp, st->max_hp, st->move, st->range, u->marked ? "  被標記" : "",
                              u->done ? "  已動" : "");
                 else
-                    snprintf(buf, sizeof(buf), "%c%d %s  陣亡", u->type == UNIT_SNIPER ? 'S' : 'A', i,
-                             u->type == UNIT_SNIPER ? "狙擊" : "突擊");
+                    snprintf(buf, sizeof(buf), "%c%d %s  陣亡", TYPE_CHAR[u->type], i, st->label);
                 DrawRectangle((int)x, (int)y + 4, 10, 10, SEAT_COLOR[seat]);
-                text(buf, x + 16, y, 18, unit_alive(u) ? TEXT : DIM);
-                y += 22;
+                text(buf, x + 16, y, 17, unit_alive(u) ? TEXT : DIM);
+                y += 21;
             }
             y += 6;
         }
         if (g->active_unit >= 0) {
-            snprintf(buf, sizeof(buf), "啟動中：%d，剩 %d 點行動點", g->active_unit, g->ap);
-            text(buf, x, y, 20, (Color){255, 220, 80, 255});
+            snprintf(buf, sizeof(buf), "啟動中：%c%d %s，剩 %d 點%s", TYPE_CHAR[g->units[g->active_unit].type],
+                     g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->ap,
+                     g->aimed ? "，已瞄準" : "");
+            text(buf, x, y, 19, (Color){255, 220, 80, 255});
         }
-        y += 30;
-        for (int i = 0; i < s->log_n && i < 5; i++) {
-            text(s->log[i], x, y, 17, i == 0 ? TEXT : DIM);
-            y += 21;
+        y += 28;
+        for (int i = 0; i < s->log_n && i < 6; i++) {
+            text(s->log[i], x, y, 16, i == 0 ? TEXT : DIM);
+            y += 20;
         }
     }
 
@@ -369,15 +485,47 @@ static void room_ui(Session *s)
         session_leave(s);
 }
 
+/* 動作列：移動 / 射擊 / 近戰 / 技能 / 結束 / 投降，也可以按 1–4、E */
+static void action_bar(Session *s)
+{
+    GameState *g = &s->g;
+    int can = session_can_act(s);
+    if (g->active_unit != mode_unit) {
+        mode_unit = g->active_unit;
+        mode = MODE_MOVE;
+    }
+
+    float x = BOARD_X, y = BOARD_Y + MAP_H * TILE + 12, w = 112, h = 40, gap = 8;
+    const char *skill = can ? SKILL_NAME[g->units[g->active_unit].type] : "技能"; /* 對手的隊員不顯示 */
+    const char *labels[4] = {"移動 1", "射擊 2", "近戰 3", NULL};
+    char skill_label[32];
+    snprintf(skill_label, sizeof(skill_label), "%s 4", skill);
+    labels[3] = skill_label;
+
+    for (int i = 0; i < 4; i++) {
+        Rectangle r = {x + i * (w + gap), y, w, h};
+        if (can && (int)mode == i)
+            DrawRectangleRounded((Rectangle){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 0.3f, 6,
+                                 (Color){255, 220, 80, 255});
+        if (button(labels[i], r, can) || (can && IsKeyPressed(KEY_ONE + i))) {
+            mode = (ActMode)i;
+            /* 瞄準不用選目標，按下去就送 */
+            if (mode == MODE_SKILL && g->units[g->active_unit].type == UNIT_SNIPER) {
+                session_aim(s);
+                mode = MODE_SHOOT;
+            }
+        }
+    }
+    if (button("結束行動 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, can) || (can && IsKeyPressed(KEY_E)))
+        session_end(s);
+    if (button("投降", (Rectangle){x + 4 * (w + gap) + 16 + 138, y, 80, h}, s->phase == PH_PLAYING))
+        session_leave(s);
+}
+
 static void play_input(Session *s)
 {
     GameState *g = &s->g;
-    float bx = PANEL_X, by = BOARD_Y + MAP_H * TILE - 44;
-    if (button("結束行動 (E)", (Rectangle){bx, by, 200, 44}, session_can_act(s)) ||
-        (session_can_act(s) && IsKeyPressed(KEY_E)))
-        session_end(s);
-    if (button("投降", (Rectangle){bx + 210, by, 100, 44}, s->phase == PH_PLAYING))
-        session_leave(s);
+    action_bar(s);
 
     if (!session_my_turn(s) || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         return;
@@ -390,10 +538,33 @@ static void play_input(Session *s)
     if (g->active_unit == -1) {
         if (who >= 0)
             session_activate(s, who);
-    } else if (who >= 0 && seat_of_unit(who) != s->seat) {
-        session_shoot(s, who);
-    } else {
+        return;
+    }
+    switch (mode) {
+    case MODE_MOVE:
         session_move(s, x, y);
+        break;
+    case MODE_SHOOT:
+        session_shoot(s, who);
+        break;
+    case MODE_MELEE:
+        session_melee(s, who);
+        break;
+    case MODE_SKILL:
+        switch (g->units[g->active_unit].type) {
+        case UNIT_ASSAULT: {
+            int cx, cy;
+            if (session_charge_spot(s, who, &cx, &cy))
+                session_charge(s, who, cx, cy);
+            else
+                session_charge(s, who, -1, -1); /* 讓 session 顯示不能衝鋒的原因 */
+            break;
+        }
+        case UNIT_MEDIC: session_heal(s, who); break;
+        case UNIT_SCOUT: session_mark(s, who); break;
+        default: break;
+        }
+        break;
     }
 }
 

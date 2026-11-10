@@ -361,6 +361,11 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
     case CMD_ACTIVATE:
     case CMD_MOVE:
     case CMD_SHOOT:
+    case CMD_MELEE:
+    case CMD_CHARGE:
+    case CMD_AIM:
+    case CMD_HEAL:
+    case CMD_MARK:
     case CMD_END_ACTIVATION:
         do_game(c, &cmd);
         break;

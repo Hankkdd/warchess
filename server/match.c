@@ -51,6 +51,37 @@ static void after_action(Match *m, EventList *out)
     }
 }
 
+static int roll_dice(Match *m, Dice d)
+{
+    int total = d.bonus;
+    for (int i = 0; i < d.n; i++)
+        total += m->roll(m->roll_ctx, d.sides);
+    return total;
+}
+
+/* 擲命中與傷害；優勢擲兩次取高、劣勢擲兩次取低。瞄準過的狙擊手射擊傷害加倍 */
+static Event resolve_attack(Match *m, int attacker, int target, AttackKind kind)
+{
+    const GameState *g = &m->g;
+    Event ev = {.type = EV_ATTACK, .unit = attacker, .target = target, .kind = kind};
+    ev.need = attack_need(g, attacker, target, kind);
+    int mode = attack_mode(g, attacker, target, kind);
+    ev.roll = m->roll(m->roll_ctx, DICE_SIDES);
+    int eff = ev.roll;
+    if (mode != 0) {
+        ev.roll2 = m->roll(m->roll_ctx, DICE_SIDES);
+        eff = mode > 0 ? (ev.roll > ev.roll2 ? ev.roll : ev.roll2) : (ev.roll < ev.roll2 ? ev.roll : ev.roll2);
+    }
+    ev.hit = eff >= ev.need;
+    if (ev.hit) {
+        const UnitStats *st = &UNIT_STATS[g->units[attacker].type];
+        ev.dmg = roll_dice(m, kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg);
+        if (kind == ATK_SHOOT && g->aimed)
+            ev.dmg *= 2;
+    }
+    return ev;
+}
+
 ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out)
 {
     GameState *g = &m->g;
@@ -79,13 +110,48 @@ ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out)
     case CMD_SHOOT:
         if ((e = validate_shoot(g, seat, c->unit, c->target)) != OK)
             return e;
-        ev.type = EV_SHOT;
+        ev = resolve_attack(m, c->unit, c->target, ATK_SHOOT);
+        break;
+
+    case CMD_MELEE:
+        if ((e = validate_melee(g, seat, c->unit, c->target)) != OK)
+            return e;
+        ev = resolve_attack(m, c->unit, c->target, ATK_MELEE);
+        break;
+
+    case CMD_CHARGE:
+        /* 衝鋒 = 移動（移動力 +2）接一次近戰，用一則事件一起送，client 不會看到只做一半的狀態。
+         * 近戰的門檻與優勢只看目標有沒有被標記，跟站在哪裡無關，所以先擲再移動也一樣 */
+        if ((e = validate_charge(g, seat, c->unit, c->target, c->x, c->y)) != OK)
+            return e;
+        ev = resolve_attack(m, c->unit, c->target, ATK_MELEE);
+        ev.type = EV_CHARGE;
+        ev.x = c->x;
+        ev.y = c->y;
+        break;
+
+    case CMD_AIM:
+        if ((e = validate_aim(g, seat, c->unit)) != OK)
+            return e;
+        ev.type = EV_AIM;
+        ev.unit = c->unit;
+        break;
+
+    case CMD_HEAL:
+        if ((e = validate_heal(g, seat, c->unit, c->target)) != OK)
+            return e;
+        ev.type = EV_HEAL;
         ev.unit = c->unit;
         ev.target = c->target;
-        ev.need = shot_need(g, c->unit, c->target);
-        ev.roll = m->roll(m->roll_ctx);
-        ev.hit = ev.roll >= ev.need;
-        ev.dmg = ev.hit ? UNIT_STATS[g->units[c->unit].type].dmg : 0;
+        ev.amount = roll_dice(m, HEAL_DICE);
+        break;
+
+    case CMD_MARK:
+        if ((e = validate_mark(g, seat, c->unit, c->target)) != OK)
+            return e;
+        ev.type = EV_MARK;
+        ev.unit = c->unit;
+        ev.target = c->target;
         break;
 
     case CMD_END_ACTIVATION:
@@ -112,7 +178,7 @@ void match_forfeit(Match *m, int loser_seat, OverReason reason, EventList *out)
     emit_game_over(m, out, 1 - loser_seat, reason);
 }
 
-int roll_rand_r(void *ctx)
+int roll_rand_r(void *ctx, int sides)
 {
-    return rand_r((unsigned int *)ctx) % DICE_SIDES + 1;
+    return rand_r((unsigned int *)ctx) % sides + 1;
 }

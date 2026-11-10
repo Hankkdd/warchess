@@ -126,6 +126,11 @@ static const char *CMD_NAMES[] = {
     [CMD_ACTIVATE] = "ACTIVATE",
     [CMD_MOVE] = "MOVE",
     [CMD_SHOOT] = "SHOOT",
+    [CMD_MELEE] = "MELEE",
+    [CMD_CHARGE] = "CHARGE",
+    [CMD_AIM] = "AIM",
+    [CMD_HEAL] = "HEAL",
+    [CMD_MARK] = "MARK",
     [CMD_END_ACTIVATION] = "END_ACTIVATION",
     [CMD_SYNC] = "SYNC",
     [CMD_LEAVE] = "LEAVE",
@@ -159,6 +164,7 @@ ErrCode parse_cmd(const char *line, Cmd *c)
         ok = ints(&a, 1, 1, (int *[]){&c->room_id});
         break;
     case CMD_ACTIVATE:
+    case CMD_AIM:
     case CMD_END_ACTIVATION:
         ok = ints(&a, 1, 1, (int *[]){&c->unit});
         break;
@@ -166,7 +172,13 @@ ErrCode parse_cmd(const char *line, Cmd *c)
         ok = ints(&a, 1, 3, (int *[]){&c->unit, &c->x, &c->y});
         break;
     case CMD_SHOOT:
+    case CMD_MELEE:
+    case CMD_HEAL:
+    case CMD_MARK:
         ok = ints(&a, 1, 2, (int *[]){&c->unit, &c->target});
+        break;
+    case CMD_CHARGE:
+        ok = ints(&a, 1, 4, (int *[]){&c->unit, &c->target, &c->x, &c->y});
         break;
     default: /* 沒有參數的指令 */
         ok = a.argc == 1;
@@ -182,9 +194,14 @@ int fmt_cmd(char *buf, size_t sz, const Cmd *c)
     case CMD_HELLO:          return put(buf, sz, "%s %s\n", n, c->name);
     case CMD_JOIN_ROOM:      return put(buf, sz, "%s %d\n", n, c->room_id);
     case CMD_ACTIVATE:
+    case CMD_AIM:
     case CMD_END_ACTIVATION: return put(buf, sz, "%s %d\n", n, c->unit);
     case CMD_MOVE:           return put(buf, sz, "%s %d %d %d\n", n, c->unit, c->x, c->y);
-    case CMD_SHOOT:          return put(buf, sz, "%s %d %d\n", n, c->unit, c->target);
+    case CMD_SHOOT:
+    case CMD_MELEE:
+    case CMD_HEAL:
+    case CMD_MARK:           return put(buf, sz, "%s %d %d\n", n, c->unit, c->target);
+    case CMD_CHARGE:         return put(buf, sz, "%s %d %d %d %d\n", n, c->unit, c->target, c->x, c->y);
     default:                 return put(buf, sz, "%s\n", n);
     }
 }
@@ -197,9 +214,15 @@ int fmt_event(char *buf, size_t sz, const Event *e)
     switch (e->type) {
     case EV_ACTIVATE: return put(buf, sz, "EV_ACTIVATE %u %d\n", s, e->unit);
     case EV_MOVE:     return put(buf, sz, "EV_MOVE %u %d %d %d\n", s, e->unit, e->x, e->y);
-    case EV_SHOT:
-        return put(buf, sz, "EV_SHOT %u %d %d %d %d %d %d\n", s, e->unit, e->target, e->roll,
-                   e->need, e->hit, e->dmg);
+    case EV_ATTACK:
+        return put(buf, sz, "EV_ATTACK %u %d %d %s %d %d %d %d %d\n", s, e->unit, e->target,
+                   e->kind == ATK_MELEE ? "MELEE" : "SHOOT", e->roll, e->roll2, e->need, e->hit, e->dmg);
+    case EV_CHARGE:
+        return put(buf, sz, "EV_CHARGE %u %d %d %d %d %d %d %d %d %d\n", s, e->unit, e->target, e->x, e->y,
+                   e->roll, e->roll2, e->need, e->hit, e->dmg);
+    case EV_HEAL:     return put(buf, sz, "EV_HEAL %u %d %d %d\n", s, e->unit, e->target, e->amount);
+    case EV_AIM:      return put(buf, sz, "EV_AIM %u %d\n", s, e->unit);
+    case EV_MARK:     return put(buf, sz, "EV_MARK %u %d %d\n", s, e->unit, e->target);
     case EV_END_ACT:  return put(buf, sz, "EV_END_ACT %u %d\n", s, e->unit);
     case EV_ROUND:
         return put(buf, sz, "EV_ROUND %u %d %d %d\n", s, e->round, e->score0, e->score1);
@@ -212,14 +235,14 @@ int fmt_event(char *buf, size_t sz, const Event *e)
 
 int fmt_snapshot(char *buf, size_t sz, const GameState *g)
 {
-    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d", g->last_seq, g->map.id, g->round,
-                g->turn_seat, g->active_unit, g->ap, g->score[0], g->score[1]);
+    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d", g->last_seq, g->map.id, g->round,
+                g->turn_seat, g->active_unit, g->ap, g->moved, g->aimed, g->score[0], g->score[1]);
     if (n < 0)
         return -1;
     for (int i = 0; i < NUM_UNITS; i++) {
         const Unit *u = &g->units[i];
-        int m = put(buf + n, sz - n, " %d,%d,%s,%d,%d,%d,%d", u->id, u->owner_seat,
-                    UNIT_STATS[u->type].name, u->x, u->y, u->hp, u->done);
+        int m = put(buf + n, sz - n, " %d,%d,%s,%d,%d,%d,%d,%d", u->id, u->owner_seat,
+                    UNIT_STATS[u->type].name, u->x, u->y, u->hp, u->done, u->marked);
         if (m < 0)
             return -1;
         n += m;
@@ -255,12 +278,12 @@ static int parse_unit(const char *s, Unit *u)
         return 0;
     strcpy(tmp, s);
 
-    char *f[7];
+    char *f[8];
     int nf = 0;
     char *save = NULL;
-    for (char *tok = strtok_r(tmp, ",", &save); tok && nf < 7; tok = strtok_r(NULL, ",", &save))
+    for (char *tok = strtok_r(tmp, ",", &save); tok && nf < 8; tok = strtok_r(NULL, ",", &save))
         f[nf++] = tok;
-    if (nf != 7 || strtok_r(NULL, ",", &save))
+    if (nf != 8 || strtok_r(NULL, ",", &save))
         return 0;
 
     int type = -1;
@@ -271,12 +294,13 @@ static int parse_unit(const char *s, Unit *u)
         return 0;
     u->type = (UnitType)type;
     return to_int(f[0], &u->id) && to_int(f[1], &u->owner_seat) && to_int(f[3], &u->x) &&
-           to_int(f[4], &u->y) && to_int(f[5], &u->hp) && to_int(f[6], &u->done);
+           to_int(f[4], &u->y) && to_int(f[5], &u->hp) && to_int(f[6], &u->done) &&
+           to_int(f[7], &u->marked);
 }
 
 static int parse_snapshot(const Args *a, GameState *g)
 {
-    if (a->argc != 9 + NUM_UNITS)
+    if (a->argc != 11 + NUM_UNITS)
         return 0;
     int seq;
     memset(g, 0, sizeof(*g));
@@ -284,12 +308,13 @@ static int parse_snapshot(const Args *a, GameState *g)
     if (!to_int(a->argv[1], &seq) || !to_int(a->argv[2], &g->map.id) ||
         !to_int(a->argv[3], &g->round) || !to_int(a->argv[4], &g->turn_seat) ||
         !to_int(a->argv[5], &g->active_unit) || !to_int(a->argv[6], &g->ap) ||
-        !to_int(a->argv[7], &g->score[0]) || !to_int(a->argv[8], &g->score[1]))
+        !to_int(a->argv[7], &g->moved) || !to_int(a->argv[8], &g->aimed) ||
+        !to_int(a->argv[9], &g->score[0]) || !to_int(a->argv[10], &g->score[1]))
         return 0;
     g->last_seq = (uint32_t)seq;
     for (int i = 0; i < NUM_UNITS; i++) {
         Unit u;
-        if (!parse_unit(a->argv[9 + i], &u) || u.id < 0 || u.id >= NUM_UNITS)
+        if (!parse_unit(a->argv[11 + i], &u) || u.id < 0 || u.id >= NUM_UNITS)
             return 0;
         g->units[u.id] = u;
     }
@@ -313,9 +338,37 @@ static int parse_event(const Args *a, Event *e)
         e->type = EV_MOVE;
         return ints(a, 2, 3, (int *[]){&e->unit, &e->x, &e->y});
     }
-    if (strcmp(t, "EV_SHOT") == 0) {
-        e->type = EV_SHOT;
-        return ints(a, 2, 6, (int *[]){&e->unit, &e->target, &e->roll, &e->need, &e->hit, &e->dmg});
+    if (strcmp(t, "EV_ATTACK") == 0) {
+        e->type = EV_ATTACK;
+        if (a->argc != 10)
+            return 0;
+        if (strcmp(a->argv[4], "SHOOT") == 0)
+            e->kind = ATK_SHOOT;
+        else if (strcmp(a->argv[4], "MELEE") == 0)
+            e->kind = ATK_MELEE;
+        else
+            return 0;
+        return to_int(a->argv[2], &e->unit) && to_int(a->argv[3], &e->target) &&
+               to_int(a->argv[5], &e->roll) && to_int(a->argv[6], &e->roll2) &&
+               to_int(a->argv[7], &e->need) && to_int(a->argv[8], &e->hit) && to_int(a->argv[9], &e->dmg);
+    }
+    if (strcmp(t, "EV_CHARGE") == 0) {
+        e->type = EV_CHARGE;
+        e->kind = ATK_MELEE;
+        return ints(a, 2, 9, (int *[]){&e->unit, &e->target, &e->x, &e->y, &e->roll, &e->roll2, &e->need,
+                                        &e->hit, &e->dmg});
+    }
+    if (strcmp(t, "EV_HEAL") == 0) {
+        e->type = EV_HEAL;
+        return ints(a, 2, 3, (int *[]){&e->unit, &e->target, &e->amount});
+    }
+    if (strcmp(t, "EV_AIM") == 0) {
+        e->type = EV_AIM;
+        return ints(a, 2, 1, (int *[]){&e->unit});
+    }
+    if (strcmp(t, "EV_MARK") == 0) {
+        e->type = EV_MARK;
+        return ints(a, 2, 2, (int *[]){&e->unit, &e->target});
     }
     if (strcmp(t, "EV_END_ACT") == 0) {
         e->type = EV_END_ACT;

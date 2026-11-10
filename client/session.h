@@ -43,7 +43,7 @@ typedef struct {
     char status[128];  /* 給畫面顯示的一行提示 */
     char log[SESSION_LOG_LINES][96]; /* 最近的事件，log[0] 最新 */
     int log_n;
-    int last_shot_target; /* 最近一次被射擊的隊員，畫面可以拿來閃一下；-1 表示沒有 */
+    int last_shot_target; /* 最近一次被攻擊的隊員，畫面可以拿來閃一下；-1 表示沒有 */
     int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
 
     long last_ping;
@@ -70,7 +70,14 @@ void session_sync(Session *s);
 ErrCode session_activate(Session *s, int unit);
 ErrCode session_move(Session *s, int x, int y);
 ErrCode session_shoot(Session *s, int target);
+ErrCode session_melee(Session *s, int target);
+ErrCode session_charge(Session *s, int target, int x, int y);
+ErrCode session_aim(Session *s);
+ErrCode session_heal(Session *s, int target);
+ErrCode session_mark(Session *s, int target);
 ErrCode session_end(Session *s);
+/* 衝鋒要站的位置：目標旁邊走得到、花費最少的格子；找不到回傳 0 */
+int session_charge_spot(const Session *s, int target, int *x, int *y);
 
 /* 畫面用的查詢 */
 int session_my_turn(const Session *s);     /* 輪到我、而且沒有在等 server */

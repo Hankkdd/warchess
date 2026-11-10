@@ -104,7 +104,8 @@ static const char *unit_label(const GameState *g, int id)
     static int k = 0;
     k = (k + 1) % 4;
     const Unit *u = &g->units[id];
-    snprintf(buf[k], sizeof(buf[k]), "%s%d", u->type == UNIT_SNIPER ? "狙" : "突", id);
+    static const char *short_name[UNIT_TYPE_COUNT] = {"突", "狙", "醫", "偵"};
+    snprintf(buf[k], sizeof(buf[k]), "%s%d", short_name[u->type], id);
     return buf[k];
 }
 
@@ -130,11 +131,34 @@ static void describe_event(Session *s, const Event *e)
     case EV_MOVE:
         add_log(s, "%s 移動到 (%d,%d)", unit_label(g, e->unit), e->x, e->y);
         break;
-    case EV_SHOT:
-        add_log(s, "%s 射擊 %s：擲 %d／需要 %d，%s", unit_label(g, e->unit), unit_label(g, e->target),
-                e->roll, e->need, e->hit ? "命中" : "沒中");
+    case EV_ATTACK:
+    case EV_CHARGE: {
+        char dice[48];
+        /* 優勢或劣勢只看目標有沒有被標記、站在哪裡，套用攻擊後都沒變，可以直接算 */
+        int mode = attack_mode(g, e->unit, e->target, e->kind);
+        if (e->roll2)
+            snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
+        else
+            snprintf(dice, sizeof(dice), "擲 %d", e->roll);
+        const char *verb = e->type == EV_CHARGE ? "衝鋒" : e->kind == ATK_MELEE ? "近戰" : "射擊";
+        if (e->hit)
+            add_log(s, "%s %s %s：%s／需要 %d，命中 %d 傷害", unit_label(g, e->unit), verb,
+                    unit_label(g, e->target), dice, e->need, e->dmg);
+        else
+            add_log(s, "%s %s %s：%s／需要 %d，沒中", unit_label(g, e->unit), verb, unit_label(g, e->target),
+                    dice, e->need);
         if (e->hit && g->units[e->target].hp <= 0)
             add_log(s, "%s 陣亡", unit_label(g, e->target));
+        break;
+    }
+    case EV_HEAL:
+        add_log(s, "%s 治療 %s，回復 %d", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
+        break;
+    case EV_AIM:
+        add_log(s, "%s 瞄準中（下一發傷害加倍）", unit_label(g, e->unit));
+        break;
+    case EV_MARK:
+        add_log(s, "%s 標記了 %s（全隊攻擊它時取得優勢）", unit_label(g, e->unit), unit_label(g, e->target));
         break;
     case EV_END_ACT:
         add_log(s, "%s 結束行動", unit_label(g, e->unit));
@@ -165,7 +189,7 @@ static void on_event(Session *s, const Event *e)
     }
 
     apply_event(&s->g, e);
-    s->last_shot_target = e->type == EV_SHOT ? e->target : -1;
+    s->last_shot_target = (e->type == EV_ATTACK || e->type == EV_CHARGE) ? e->target : -1;
     describe_event(s, e);
     s->pending = 0;
 
@@ -339,6 +363,62 @@ ErrCode session_shoot(Session *s, int target)
     int u = s->g.active_unit;
     return submit(s, validate_shoot(&s->g, s->seat, u, target),
                   (Cmd){.type = CMD_SHOOT, .unit = u, .target = target});
+}
+
+ErrCode session_melee(Session *s, int target)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_melee(&s->g, s->seat, u, target),
+                  (Cmd){.type = CMD_MELEE, .unit = u, .target = target});
+}
+
+ErrCode session_charge(Session *s, int target, int x, int y)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_charge(&s->g, s->seat, u, target, x, y),
+                  (Cmd){.type = CMD_CHARGE, .unit = u, .target = target, .x = x, .y = y});
+}
+
+ErrCode session_aim(Session *s)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_aim(&s->g, s->seat, u), (Cmd){.type = CMD_AIM, .unit = u});
+}
+
+ErrCode session_heal(Session *s, int target)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_heal(&s->g, s->seat, u, target),
+                  (Cmd){.type = CMD_HEAL, .unit = u, .target = target});
+}
+
+ErrCode session_mark(Session *s, int target)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_mark(&s->g, s->seat, u, target),
+                  (Cmd){.type = CMD_MARK, .unit = u, .target = target});
+}
+
+int session_charge_spot(const Session *s, int target, int *x, int *y)
+{
+    /* 目標旁邊、走得到、花費最少的格子 */
+    static const int dx[] = {1, -1, 0, 0, 0}, dy[] = {0, 0, 1, -1, 0};
+    const GameState *g = &s->g;
+    int u = g->active_unit, best = -1;
+    if (u < 0 || target < 0 || target >= NUM_UNITS)
+        return 0;
+    for (int k = 0; k < 4; k++) {
+        int tx = g->units[target].x + dx[k], ty = g->units[target].y + dy[k];
+        if (validate_charge(g, s->seat, u, target, tx, ty) != OK)
+            continue;
+        int c = (g->units[u].x == tx && g->units[u].y == ty) ? 0 : move_cost(g, u, tx, ty);
+        if (best < 0 || c < best) {
+            best = c;
+            *x = tx;
+            *y = ty;
+        }
+    }
+    return best >= 0;
 }
 
 ErrCode session_end(Session *s)

@@ -14,7 +14,7 @@
 #include "game.h"
 
 #define PROTO_MAX_LINE 512
-#define PROTO_MAX_ARGS 32 /* SNAPSHOT 有 9 + NUM_UNITS 個欄位 */
+#define PROTO_MAX_ARGS 32 /* SNAPSHOT 有 11 + NUM_UNITS 個欄位 */
 #define PROTO_MAX_NAME 16 /* 暱稱：英數字，1–15 字 */
 
 /* ---- 拆行 ---- */
@@ -44,6 +44,11 @@ typedef enum {
     CMD_ACTIVATE,
     CMD_MOVE,
     CMD_SHOOT,
+    CMD_MELEE,
+    CMD_CHARGE,
+    CMD_AIM,
+    CMD_HEAL,
+    CMD_MARK,
     CMD_END_ACTIVATION,
     CMD_SYNC,
     CMD_LEAVE,
@@ -54,9 +59,9 @@ typedef struct {
     CmdType type;
     char name[PROTO_MAX_NAME]; /* HELLO */
     int room_id;               /* JOIN_ROOM */
-    int unit;                  /* ACTIVATE / MOVE / SHOOT / END_ACTIVATION */
-    int x, y;                  /* MOVE */
-    int target;                /* SHOOT */
+    int unit;                  /* 對局指令都有：做動作的隊員 */
+    int x, y;                  /* MOVE / CHARGE 的目的地 */
+    int target;                /* SHOOT / MELEE / CHARGE / HEAL / MARK */
 } Cmd;
 
 /* 格式錯誤（類型未知、參數數量不對、不是數字、暱稱不合法）回傳 E_PARSE */

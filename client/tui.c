@@ -22,49 +22,66 @@ static const char *seat_color(int seat)
     return seat == 0 ? C_SEAT0 : C_SEAT1;
 }
 
+static const char TYPE_CHAR[UNIT_TYPE_COUNT] = {'A', 'S', 'M', 'R'}; /* 突擊、狙擊、醫療、偵察 */
+
+static int objective_at(const GameState *g, int x, int y)
+{
+    for (int i = 0; i < g->map.obj_n; i++)
+        if (g->map.obj_x[i] == x && g->map.obj_y[i] == y)
+            return i;
+    return -1;
+}
+
 static void print_board(const Session *s)
 {
     const GameState *g = &s->g;
-    printf("\n第 %d 回合  比分 %d : %d  輪到席位 %d%s\n", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round, g->score[0], g->score[1],
-           g->turn_seat, g->turn_seat == s->seat ? "（你）" : "");
+    printf("\n第 %d 回合  比分 %d : %d  輪到席位 %d%s\n", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round,
+           g->score[0], g->score[1], g->turn_seat, g->turn_seat == s->seat ? "（你）" : "");
     printf("    ");
     for (int x = 0; x < MAP_W; x++)
-        printf(" %d ", x);
+        printf("%2d ", x);
     printf("\n");
     for (int y = 0; y < MAP_H; y++) {
         printf(" %d  ", y);
         for (int x = 0; x < MAP_W; x++) {
-            int who = -1;
-            for (int i = 0; i < NUM_UNITS; i++)
-                if (unit_alive(&g->units[i]) && g->units[i].x == x && g->units[i].y == y)
-                    who = i;
+            int who = unit_at(g, x, y);
             if (who >= 0) {
                 const Unit *u = &g->units[who];
                 const char *hi = (color && who == g->active_unit) ? C_HI : "";
-                printf("%s%s%c%d%s ", seat_color(u->owner_seat), hi,
-                       u->type == UNIT_SNIPER ? 'S' : 'A', who, color ? C_RESET : "");
-            } else if (g->map.tiles[y][x] == TILE_BLOCKED) {
-                printf("## ");
-            } else {
-                printf("%s . %s", color ? C_DIM : "", color ? C_RESET : "");
+                printf("%s%s%c%d%s%s", seat_color(u->owner_seat), hi, TYPE_CHAR[u->type], who,
+                       color ? C_RESET : "", u->marked ? "!" : " ");
+                continue;
+            }
+            int obj = objective_at(g, x, y);
+            if (obj >= 0) {
+                int owner = objective_owner(g, obj);
+                printf("%s<>%s ", owner >= 0 ? seat_color(owner) : "", color ? C_RESET : "");
+                continue;
+            }
+            switch (g->map.tiles[y][x]) {
+            case TILE_FOREST:   printf("%s ^ %s", color ? "\033[32m" : "", color ? C_RESET : ""); break;
+            case TILE_MOUNTAIN: printf("%s M %s", color ? "\033[33m" : "", color ? C_RESET : ""); break;
+            case TILE_RIVER:    printf("%s ~ %s", color ? "\033[36m" : "", color ? C_RESET : ""); break;
+            default:            printf("%s . %s", color ? C_DIM : "", color ? C_RESET : ""); break;
             }
         }
         printf("\n");
     }
+    printf("  地形：^ 森林（移動 2、掩體） M 山地（移動 3、掩體） ~ 河流  <> 據點  ! 被標記\n");
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         printf("  席位 %d%s：", seat, seat == s->seat ? "（你）" : "");
         for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
             const Unit *u = &g->units[i];
             if (!unit_alive(u))
-                printf(" %c%d 陣亡", u->type == UNIT_SNIPER ? 'S' : 'A', i);
+                printf(" %c%d 陣亡", TYPE_CHAR[u->type], i);
             else
-                printf(" %s%c%d%s 血%d%s", seat_color(seat), u->type == UNIT_SNIPER ? 'S' : 'A', i,
-                       color ? C_RESET : "", u->hp, u->done ? "(已動)" : "");
+                printf(" %s%c%d%s %s 血%d%s", seat_color(seat), TYPE_CHAR[u->type], i, color ? C_RESET : "",
+                       UNIT_STATS[u->type].label, u->hp, u->done ? "(已動)" : "");
         }
         printf("\n");
     }
     if (g->active_unit >= 0)
-        printf("  啟動中：%d，剩 %d 點行動點\n", g->active_unit, g->ap);
+        printf("  啟動中：%d，剩 %d 點行動點%s\n", g->active_unit, g->ap, g->aimed ? "，已瞄準" : "");
 }
 
 static void render(const Session *s)
@@ -82,16 +99,21 @@ static void render(const Session *s)
 static void help(void)
 {
     printf("指令：\n"
-           "  create            開房\n"
-           "  join <房號>        加入房間\n"
-           "  ready             準備\n"
-           "  a <隊員>           啟動隊員（例如 a 0）\n"
-           "  m <x> <y>         啟動中的隊員移動 1 格\n"
-           "  s <目標>           啟動中的隊員射擊\n"
-           "  e                 結束這名隊員的行動\n"
-           "  sync              重新同步\n"
-           "  leave             離開房間（對局中算投降）\n"
-           "  quit              結束程式\n");
+           "  create             開房\n"
+           "  join <房號>         加入房間\n"
+           "  ready              準備\n"
+           "  a <隊員>            啟動隊員（例如 a 0）\n"
+           "  m <x> <y>          移動（一次可走到移動力以內的格子）\n"
+           "  s <目標>            射擊\n"
+           "  f <目標>            近戰（目標要相鄰）\n"
+           "  c <目標>            衝鋒（突擊兵：多走 2 格並近戰，用掉整次啟動）\n"
+           "  aim                瞄準（狙擊手：沒移動時，下一發傷害加倍）\n"
+           "  h <隊友>            治療（醫療兵：相鄰隊友）\n"
+           "  k <目標>            標記（偵察兵：全隊攻擊它時取得優勢）\n"
+           "  e                  結束這名隊員的行動\n"
+           "  sync               重新同步\n"
+           "  leave              離開房間（對局中算投降）\n"
+           "  quit               結束程式\n");
 }
 
 static void handle_input(App *a, char *line)
@@ -115,6 +137,20 @@ static void handle_input(App *a, char *line)
         session_move(s, p1, p2);
     else if (!strcmp(cmd, "s") && sscanf(line, "%*s %d", &p1) == 1)
         session_shoot(s, p1);
+    else if (!strcmp(cmd, "f") && sscanf(line, "%*s %d", &p1) == 1)
+        session_melee(s, p1);
+    else if (!strcmp(cmd, "c") && sscanf(line, "%*s %d", &p1) == 1) {
+        int x, y;
+        if (session_charge_spot(s, p1, &x, &y))
+            session_charge(s, p1, x, y);
+        else
+            printf("沒辦法衝鋒到這個目標旁邊\n");
+    } else if (!strcmp(cmd, "aim"))
+        session_aim(s);
+    else if (!strcmp(cmd, "h") && sscanf(line, "%*s %d", &p1) == 1)
+        session_heal(s, p1);
+    else if (!strcmp(cmd, "k") && sscanf(line, "%*s %d", &p1) == 1)
+        session_mark(s, p1);
     else if (!strcmp(cmd, "e"))
         session_end(s);
     else if (!strcmp(cmd, "sync"))

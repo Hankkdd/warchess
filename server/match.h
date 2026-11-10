@@ -10,8 +10,8 @@
 #include "game.h"
 #include "protocol.h"
 
-/* 擲一顆 DICE_SIDES 面骰，回傳 1..DICE_SIDES。測試時換成固定的序列。 */
-typedef int (*RollFn)(void *ctx);
+/* 擲一顆 sides 面骰，回傳 1..sides。測試時換成固定的點數。 */
+typedef int (*RollFn)(void *ctx, int sides);
 
 /* 一個指令最多產生：動作本身 + 回合結算 + 對局結束 */
 #define MATCH_MAX_EVENTS 4
@@ -30,7 +30,7 @@ typedef struct {
 
 void match_start(Match *m, const Map *map, RollFn roll, void *roll_ctx);
 
-/* 處理 ACTIVATE / MOVE / SHOOT / END_ACTIVATION。
+/* 處理對局指令（ACTIVATE、MOVE、SHOOT、MELEE、CHARGE、AIM、HEAL、MARK、END_ACTIVATION）。
  * 不合法就回傳錯誤代碼、狀態不變、out->n == 0；合法就回傳 OK，out 是要廣播的事件。 */
 ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out);
 
@@ -38,6 +38,6 @@ ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out);
 void match_forfeit(Match *m, int loser_seat, OverReason reason, EventList *out);
 
 /* 預設的擲骰：ctx 指向一個 unsigned int 種子，用 rand_r，不同房間互不干擾 */
-int roll_rand_r(void *ctx);
+int roll_rand_r(void *ctx, int sides);
 
 #endif
