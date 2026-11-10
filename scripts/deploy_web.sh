@@ -15,6 +15,7 @@ PIDF=$RUN/server.pid
 BIND=${WEB_BIND:-$(tailscale ip -4 2>/dev/null | head -1)}
 GAME_PORT=9527
 WEB_PORT=9528
+TURN_LIMIT=${TURN_LIMIT:-60}  # 每次操作的限時（秒），0 是不限時
 
 running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 
@@ -30,7 +31,7 @@ build() {
 start() {
     [ -n "$BIND" ] || { echo "找不到 Tailscale 位址；可以用 WEB_BIND=位址 指定" >&2; exit 1; }
     mkdir -p "$RUN"
-    nohup ./bin/server -b "$BIND" -w "$WEB_PORT" "$GAME_PORT" >"$RUN/server.log" 2>&1 &
+    nohup ./bin/server -b "$BIND" -w "$WEB_PORT" -T "$TURN_LIMIT" "$GAME_PORT" >"$RUN/server.log" 2>&1 &
     echo $! >"$PIDF"
     sleep 0.5
     if ! running; then
