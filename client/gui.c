@@ -278,6 +278,7 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
 
 static Camera3D cam;
 static float yaw_cur = 0, yaw_target = 0;
+static float pitch_cur = CAM_PITCH, pitch_target = CAM_PITCH; /* ↑／↓ 調整俯角，越大越接近正上方 */
 static int yaw_for_seat = -1;
 static float disp_x[NUM_UNITS], disp_z[NUM_UNITS]; /* 畫面上的位置，平滑追上實際位置 */
 static int disp_ready = 0;
@@ -308,10 +309,15 @@ static void update_camera(Session *s, float dt)
         yaw_target -= 45;
     if (IsKeyPressed(KEY_RIGHT))
         yaw_target += 45;
+    if (IsKeyPressed(KEY_UP))
+        pitch_target = fminf(85.0f, pitch_target + 15);
+    if (IsKeyPressed(KEY_DOWN))
+        pitch_target = fmaxf(25.0f, pitch_target - 15);
     yaw_cur += (yaw_target - yaw_cur) * fminf(1.0f, dt * 8);
+    pitch_cur += (pitch_target - pitch_cur) * fminf(1.0f, dt * 8);
 
     Vector3 center = {MAP_W / 2.0f, 0, MAP_H / 2.0f};
-    float yr = yaw_cur * DEG2RAD, pr = CAM_PITCH * DEG2RAD, dist = 30;
+    float yr = yaw_cur * DEG2RAD, pr = pitch_cur * DEG2RAD, dist = 30;
     cam.position = (Vector3){center.x + sinf(yr) * cosf(pr) * dist, sinf(pr) * dist,
                              center.z + cosf(yr) * cosf(pr) * dist};
     cam.target = center;
@@ -386,6 +392,13 @@ static void draw_objectives3d(const GameState *g)
 
 static int is_target_hint(Session *s, int who, Color *col, int *chance); /* 下面定義 */
 
+/* 輪到我、還沒選人時，這名隊員可以點來啟動 */
+static int can_pick(const Session *s, int i)
+{
+    const GameState *g = &s->g;
+    return session_my_turn(s) && g->active_unit == -1 && validate_activate(g, s->seat, i) == OK;
+}
+
 static Vector3 unit_base(const GameState *g, int i)
 {
     int tx = (int)floorf(disp_x[i]), ty = (int)floorf(disp_z[i]);
@@ -413,6 +426,13 @@ static void draw_unit3d(Session *s, int i, int flash)
 
     if (i == g->active_unit)
         DrawCylinder((Vector3){b.x, b.y + 0.005f, b.z}, 0.42f, 0.42f, 0.02f, 24, (Color){255, 220, 80, 255});
+    if (can_pick(s, i)) { /* 可以啟動：腳下一圈會呼吸的綠環 */
+        float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 5);
+        DrawCylinder((Vector3){b.x, b.y + 0.004f, b.z}, 0.44f, 0.44f, 0.02f, 24,
+                     Fade((Color){90, 240, 130, 255}, 0.35f + 0.4f * pulse));
+        DrawCircle3D((Vector3){b.x, b.y + 0.03f, b.z}, 0.46f + 0.04f * pulse, (Vector3){1, 0, 0}, 90,
+                     (Color){120, 255, 150, 255});
+    }
     DrawCylinder((Vector3){b.x, b.y + 0.01f, b.z}, 0.3f, 0.3f, 0.02f, 16, (Color){0, 0, 0, 60}); /* 影子 */
 
     /* 以腳底為中心整個放大；raylib 的形狀函式會套用 rlgl 目前的矩陣 */
@@ -469,6 +489,8 @@ static void animate_units(const GameState *g, float dt)
 }
 
 /* 滑鼠指到哪一格：從滑鼠打一條射線，看先撞到哪個格子或單位 */
+/* 滑鼠指到哪一格：從滑鼠打一條射線，只跟每一格的「頂面」和單位的身體比對，取最近的。
+ * 不拿整個方塊比對，前排方塊的側面、山、樹才不會擋住後排的格子。 */
 static void pick_tile(const GameState *g)
 {
     hover_x = hover_y = -1;
@@ -480,17 +502,27 @@ static void pick_tile(const GameState *g)
     for (int y = 0; y < MAP_H; y++)
         for (int x = 0; x < MAP_W; x++) {
             float h = tile_top(g, x, y);
-            int who = unit_at(g, x, y);
-            if (who >= 0)
-                h += 0.75f * UNIT_SCALE; /* 點到單位身上也算這一格 */
-            BoundingBox box = {{(float)x, -0.3f, (float)y}, {x + 1.0f, h, y + 1.0f}};
-            RayCollision rc = GetRayCollisionBox(ray, box);
+            RayCollision rc = GetRayCollisionQuad(ray, (Vector3){(float)x, h, (float)y}, (Vector3){(float)x, h, y + 1.0f},
+                                                  (Vector3){x + 1.0f, h, y + 1.0f}, (Vector3){x + 1.0f, h, (float)y});
             if (rc.hit && rc.distance < best) {
                 best = rc.distance;
                 hover_x = x;
                 hover_y = y;
             }
         }
+    for (int i = 0; i < NUM_UNITS; i++) { /* 點到單位身上也算它那一格 */
+        if (!unit_alive(&g->units[i]))
+            continue;
+        Vector3 b = unit_base(g, i);
+        float r = 0.28f * UNIT_SCALE, top = 0.9f * UNIT_SCALE;
+        BoundingBox box = {{b.x - r, b.y, b.z - r}, {b.x + r, b.y + top, b.z + r}};
+        RayCollision rc = GetRayCollisionBox(ray, box);
+        if (rc.hit && rc.distance < best) {
+            best = rc.distance;
+            hover_x = g->units[i].x;
+            hover_y = g->units[i].y;
+        }
+    }
 }
 
 static void draw_hints3d(Session *s)
@@ -570,6 +602,12 @@ static void draw_overlay2d(Session *s)
         float w = text_w(label, 16);
         DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
         text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
+        if (can_pick(s, i)) { /* 頭上跳動的箭頭 */
+            float bob = 4 * sinf((float)GetTime() * 6);
+            Vector2 tip = {p.x, p.y - 26 + bob};
+            DrawTriangle((Vector2){tip.x - 9, tip.y - 12}, tip, (Vector2){tip.x + 9, tip.y - 12},
+                         (Color){120, 255, 150, 255});
+        }
         int max = UNIT_STATS[u->type].max_hp;
         Rectangle bar = {p.x - 22, p.y, 44, 5};
         DrawRectangleRec(bar, (Color){30, 30, 30, 220});
@@ -776,7 +814,7 @@ static void draw_board(Session *s, int flash)
     check_new_dice(s);
     draw_floats(s);
     draw_dice_panel(s);
-    text("← → 旋轉視角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
+    text("← → 旋轉視角　↑ ↓ 調整俯角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
 static void draw_top_bar(Session *s)

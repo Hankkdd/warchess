@@ -7,7 +7,7 @@
 /*                          name       label   hp mv rng shoot dmg        melee dmg */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
     [UNIT_ASSAULT] = {"ASSAULT", "突擊兵", 12, 3, 3, 8, {1, 6, 0}, 6, {2, 6, 0}},
-    [UNIT_SNIPER]  = {"SNIPER", "狙擊手", 7, 2, 7, 6, {1, 6, 2}, 12, {1, 3, 0}},
+    [UNIT_SNIPER]  = {"SNIPER", "狙擊手", 7, 2, 6, 6, {1, 4, 1}, 12, {1, 3, 0}}, /* 試玩回饋：原本 1d6+2、射程 7 太強 */
     [UNIT_MEDIC]   = {"MEDIC", "醫療兵", 8, 3, 4, 9, {1, 4, 0}, 12, {1, 3, 0}},
     [UNIT_SCOUT]   = {"SCOUT", "偵察兵", 8, 5, 4, 9, {1, 6, 0}, 10, {1, 4, 0}},
 };

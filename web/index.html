@@ -25,7 +25,7 @@
     canvas: document.getElementById('canvas'),
     print: function (t) { console.log(t); },
     printErr: function (t) { console.warn(t); },
-    setStatus: function (t) { statusEl.textContent = t || '點一下畫面再用鍵盤（1–4 選動作、E 結束、←→ 轉視角）'; },
+    setStatus: function (t) { statusEl.textContent = t || '點一下畫面再用鍵盤（1–4 選動作、E 結束、←→ 轉視角、↑↓ 調整俯角）'; },
   };
   Module.canvas.addEventListener('click', function () { Module.canvas.focus(); });
 </script>

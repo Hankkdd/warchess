@@ -493,7 +493,7 @@ static void test_match_skills(void)
     EventList out;
     Cmd c;
 
-    /* 瞄準後射擊：擲 10 過門檻 8，傷害 (1d6+2) x 2 = (6+2) x 2 */
+    /* 瞄準後射擊：擲 10 過門檻 8，傷害 (1d4+1) x 2 = (4+1) x 2 */
     int ten = 10;
     match_start(&m, &map, roll_fixed, &ten);
     place(&m.g, 5, 5, 2); /* 平原，距離 5 */
@@ -503,8 +503,8 @@ static void test_match_skills(void)
     CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].type == EV_AIM);
     c = cmd(CMD_SHOOT, 1, 5, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].need == 6 + 5 / 2 && out.ev[0].hit && out.ev[0].dmg == 16);
-    CHECK(m.g.units[5].hp == 7 - 16);
+    CHECK(out.ev[0].need == 6 + 5 / 2 && out.ev[0].hit && out.ev[0].dmg == 10);
+    CHECK(m.g.units[5].hp == 7 - 10);
 
     /* 被標記的目標：優勢，會擲第二顆 */
     match_start(&m, &map, roll_fixed, &six);
