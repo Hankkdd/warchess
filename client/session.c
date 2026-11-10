@@ -235,7 +235,14 @@ static void on_event(Session *s, const Event *e)
         return;
     }
 
+    int prev_score[NUM_SEATS] = {s->g.score[0], s->g.score[1]};
     apply_event(&s->g, e);
+    if (e->type == EV_ROUND) {
+        s->round_serial++;
+        s->round_done = e->round;
+        for (int k = 0; k < NUM_SEATS; k++)
+            s->round_gain[k] = s->g.score[k] - prev_score[k];
+    }
     s->last_shot_target = (e->type == EV_ATTACK || e->type == EV_CHARGE) ? e->target : -1;
     if (e->type == EV_ATTACK || e->type == EV_CHARGE) {
         s->fx_serial++;

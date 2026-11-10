@@ -391,6 +391,7 @@ static void draw_objectives3d(const GameState *g)
 }
 
 static int is_target_hint(Session *s, int who, Color *col, int *chance); /* 下面定義 */
+static void draw_round_banner(Session *s);
 
 /* 輪到我、還沒選人時，這名隊員可以點來啟動 */
 static int can_pick(const Session *s, int i)
@@ -814,36 +815,113 @@ static void draw_board(Session *s, int flash)
     check_new_dice(s);
     draw_floats(s);
     draw_dice_panel(s);
-    text("← → 旋轉視角　↑ ↓ 調整俯角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
+    draw_round_banner(s);
+    text("← → 旋轉視角    ↑ ↓ 調整俯角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
+/* 照現在的站位，這回合結束時各方會佔幾個據點 */
+static void objective_counts(const GameState *g, int held[NUM_SEATS])
+{
+    held[0] = held[1] = 0;
+    for (int i = 0; i < g->map.obj_n; i++) {
+        int o = objective_owner(g, i);
+        if (o >= 0)
+            held[o]++;
+    }
+}
+
+static const char *seat_name(const Session *s, int seat)
+{
+    if (seat == s->seat)
+        return s->name;
+    return s->opponent[0] ? s->opponent : "對手";
+}
+
+/* 上方：左邊回合數，中間記分板（分數大字、各自預估這回合 +幾），右邊倒數與輪到誰 */
 static void draw_top_bar(Session *s)
 {
     char buf[160];
     GameState *g = &s->g;
-    if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
-        snprintf(buf, sizeof(buf), "第 %d / %d 回合    比分  %d : %d", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round,
-                 MAX_ROUNDS, g->score[0], g->score[1]);
-        text(buf, BOARD_X, 18, 26, TEXT);
-        const char *turn = s->phase == PH_OVER          ? "對局結束"
-                           : s->phase == PH_RECONNECTING ? "重新連線中"
-                           : session_my_turn(s)          ? "輪到你"
-                                                         : "對手行動中";
-        Color tc = s->phase == PH_PLAYING && session_my_turn(s) ? (Color){120, 230, 140, 255} : DIM;
-        float w = text_w(turn, 26);
-        text(turn, BOARD_X + VIEW_W - w, 18, 26, tc);
-
-        /* 倒數：剩 10 秒以下變紅 */
-        int left = session_time_left(s);
-        if (left >= 0) {
-            char t[32];
-            snprintf(t, sizeof(t), "剩 %d 秒", left);
-            Color lc = left <= 10 ? (Color){255, 90, 90, 255} : TEXT;
-            text(t, BOARD_X + VIEW_W - w - text_w(t, 26) - 24, 18, 26, lc);
-        }
-    } else {
+    if (s->phase != PH_PLAYING && s->phase != PH_OVER && s->phase != PH_RECONNECTING) {
         text("戰棋", BOARD_X, 14, 34, TEXT);
+        return;
     }
+    snprintf(buf, sizeof(buf), "第 %d / %d 回合", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round, MAX_ROUNDS);
+    text(buf, BOARD_X, 18, 24, TEXT);
+
+    int held[NUM_SEATS];
+    objective_counts(g, held);
+    float cx = BOARD_X + VIEW_W / 2.0f, bw = 150, bh = 52, by = 6;
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        float bx = seat == 0 ? cx - bw - 18 : cx + 18;
+        Color c = SEAT_COLOR[seat];
+        DrawRectangleRounded((Rectangle){bx, by, bw, bh}, 0.25f, 6, ColorBrightness(c, -0.35f));
+        DrawRectangleRoundedLinesEx((Rectangle){bx, by, bw, bh}, 0.25f, 6, 2, c);
+        char sc[8];
+        snprintf(sc, sizeof(sc), "%d", g->score[seat]);
+        float sw = text_w(sc, 40);
+        const char *nm = seat_name(s, seat);
+        char sub[48];
+        if (s->phase == PH_OVER)
+            snprintf(sub, sizeof(sub), "%s", nm);
+        else
+            snprintf(sub, sizeof(sub), "%s · 本回合 +%d", nm, held[seat]); /* 照現在的站位會佔幾個據點 */
+        /* 藍方分數靠右、紅方靠左，兩個大數字面對面 */
+        if (seat == 0) {
+            text(sc, bx + bw - sw - 12, by + 4, 40, WHITE);
+            text(sub, bx + 10, by + 30, 15, (Color){210, 220, 240, 255});
+        } else {
+            text(sc, bx + 12, by + 4, 40, WHITE);
+            text(sub, bx + bw - text_w(sub, 15) - 10, by + 30, 15, (Color){240, 215, 215, 255});
+        }
+    }
+    text(":", cx - text_w(":", 36) / 2, by + 6, 36, TEXT);
+
+    const char *turn = s->phase == PH_OVER          ? "對局結束"
+                       : s->phase == PH_RECONNECTING ? "重新連線中"
+                       : session_my_turn(s)          ? "輪到你"
+                                                     : "對手行動中";
+    Color tc = s->phase == PH_PLAYING && session_my_turn(s) ? (Color){120, 230, 140, 255} : DIM;
+    float w = text_w(turn, 24);
+    text(turn, BOARD_X + VIEW_W - w, 18, 24, tc);
+    int left = session_time_left(s);
+    if (left >= 0) {
+        char t[32];
+        snprintf(t, sizeof(t), "剩 %d 秒", left);
+        Color lc = left <= 10 ? (Color){255, 90, 90, 255} : TEXT;
+        text(t, BOARD_X + VIEW_W - w - text_w(t, 24) - 18, 18, 24, lc);
+    }
+}
+
+/* 回合結算的橫幅：畫面中央停 2.5 秒 */
+static int round_seen = 0;
+static double round_t0 = -10;
+
+static void draw_round_banner(Session *s)
+{
+    if (s->round_serial != round_seen) {
+        round_seen = s->round_serial;
+        round_t0 = GetTime();
+    }
+    double t = GetTime() - round_t0;
+    if (t > 2.6)
+        return;
+    float alpha = t < 0.2 ? (float)(t / 0.2) : t > 2.2 ? (float)((2.6 - t) / 0.4) : 1.0f;
+    float w = 520, h = 140, x = BOARD_X + VIEW_W / 2.0f - w / 2, y = BOARD_Y + VIEW_H / 2.0f - h / 2;
+    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.15f, 8, Fade((Color){14, 16, 22, 255}, 0.92f * alpha));
+    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.15f, 8, 2, Fade((Color){255, 220, 80, 255}, alpha));
+    char head[48];
+    snprintf(head, sizeof(head), "第 %d 回合結算", s->round_done);
+    text(head, x + w / 2 - text_w(head, 26) / 2, y + 12, 26, Fade((Color){255, 220, 80, 255}, alpha));
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        char line[64];
+        snprintf(line, sizeof(line), "%s  +%d  →  %d", seat_name(s, seat), s->round_gain[seat], s->g.score[seat]);
+        float lx = seat == 0 ? x + 30 : x + w / 2 + 20;
+        DrawRectangle((int)lx, (int)(y + 66), 14, 34, Fade(SEAT_COLOR[seat], alpha));
+        text(line, lx + 24, y + 68, 26, Fade(TEXT, alpha));
+    }
+    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "佔領據點的一方，每個據點得 1 分";
+    text(hint, x + w / 2 - text_w(hint, 15) / 2, y + h - 26, 15, Fade(DIM, alpha));
 }
 
 static void draw_panel(Session *s)

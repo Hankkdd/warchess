@@ -57,6 +57,10 @@ typedef struct {
     int fx_roll, fx_roll2;      /* d20；fx_roll2 是優勢或劣勢的第二顆，沒有就是 0 */
     int fx_need, fx_dmg;
     int fx_mode;                /* +1 優勢、-1 劣勢、0 一般 */
+    /* 最近一次回合結算 */
+    int round_serial;
+    int round_done;              /* 剛結束的是第幾回合 */
+    int round_gain[NUM_SEATS];   /* 這回合各拿幾分 */
     /* 最近一次治療 */
     int heal_serial;
     int heal_target, heal_amount;
