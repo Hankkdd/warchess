@@ -114,6 +114,8 @@ static void broadcast_events(Room *r, const EventList *out)
     }
 }
 
+#define WS_PING_INTERVAL 3 /* 秒 */
+
 /* ---- writer thread ---- */
 
 static void *writer_main(void *arg)
@@ -121,6 +123,16 @@ static void *writer_main(void *arg)
     Client *c = arg;
     OutMsg *m;
     while ((m = outbox_pop(&c->out))) {
+        if (c->ws && m->len == 0) {
+            /* 長度 0 的訊息代表 WebSocket ping（一般訊息至少有換行，不會是空的） */
+            static const uint8_t ping[2] = {0x89, 0x00};
+            free(m);
+            if (send(c->fd, ping, 2, MSG_NOSIGNAL) != 2) {
+                shutdown(c->fd, SHUT_RDWR);
+                outbox_close(&c->out);
+            }
+            continue;
+        }
         if (c->ws) {
             /* 網頁版：每一則訊息包成一個 WebSocket 文字 frame */
             uint8_t hdr[10];
@@ -677,9 +689,17 @@ void lobby_tick(Lobby *L)
     long long ms = now_ms();
     pthread_mutex_lock(&L->mu);
     if (L->heartbeat_timeout > 0)
-        for (Client *c = L->clients; c; c = c->next)
+        for (Client *c = L->clients; c; c = c->next) {
+            /* 網頁版的分頁切到背景時，瀏覽器會停掉畫面更新，client 自己的 PING 就送不出來。
+             * 改由 server 送 WebSocket ping：瀏覽器在背景也會自動回 pong，reader 收到任何資料都算活著 */
+            if (c->ws && now - c->last_ping >= WS_PING_INTERVAL) {
+                if (outbox_push(&c->out, "", 0) != 0)
+                    shutdown(c->fd, SHUT_RDWR);
+                c->last_ping = now;
+            }
             if (now - atomic_load(&c->last_seen) > L->heartbeat_timeout)
                 shutdown(c->fd, SHUT_RDWR); /* reader 的 recv 會回傳 0，由它收尾 */
+        }
 
     Room **pp = &L->rooms;
     while (*pp) {

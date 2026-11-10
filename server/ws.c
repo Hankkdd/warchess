@@ -177,7 +177,7 @@ WsResult ws_decode(WsDecoder *d, const uint8_t *in, size_t n, void (*on_data)(vo
             break;
         case 0x8: /* close */
             return WS_CLOSE;
-        default: /* ping / pong：瀏覽器不會主動送，忽略 */
+        default: /* ping / pong：pong 是回應 server 的 ping，reader 收到資料時已經更新活動時間，這裡不用處理 */
             break;
         }
 

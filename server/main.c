@@ -169,6 +169,7 @@ static void *reader_main(void *arg)
         int overflow;
         if (c->ws) {
             /* 拆掉 WebSocket frame，裡面的文字跟 TCP 版一樣交給拆行 */
+            atomic_store(&c->last_seen, (long)time(NULL)); /* pong 也算：瀏覽器分頁在背景時只剩 pong 會進來 */
             Feed f = {&lb, 0};
             if (ws_decode(&dec, (const uint8_t *)chunk, (size_t)n, feed_bytes, &f) != WS_OK)
                 break;
