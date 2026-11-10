@@ -6,31 +6,35 @@
  *   - 其他查詢：移動花費、命中門檻、優勢劣勢、據點歸屬……都只看狀態、沒有隨機性
  * 擲骰不在這裡，只在 server（server/match.c）。
  *
- * 完整規則見 docs/design.md「遊戲規則」。摘要：
+ * 四個不對稱陣營，各有專屬兵種與人數（完整設計見 docs/factions.md）：
+ *   王國遊騎隊（4）、矮人鐵衛（5）、綠皮戰幫（8）、腐沼教團（6）
+ * 通用規則摘要：
  *   - 每次啟動 2 點行動點；移動、射擊、近戰、技能各花 1 點（衝鋒花 2 點）
- *   - 移動：一次可走到移動力以內的任何格子，花費依地形（平原 1、森林 2、山地 3，河流不能走）
- *   - 攻擊：擲 d20 ≥ 門檻就命中，再擲傷害；目標站在森林或山地，射擊方劣勢（擲兩次取低）
- *     目標被偵察兵標記時，攻擊方優勢（擲兩次取高）；兩者同時成立就互相抵銷
- *   - 技能：衝鋒（突擊）、瞄準（狙擊）、治療（醫療）、標記（偵察）
- *   - 每回合結束時，據點周圍（距離 ≤ 1）活著的隊員比較多的一方佔領，每個據點得 1 分
- *   - 5 回合後比總分；一方全滅提前結束
+ *   - 一次啟動中射擊、近戰各最多一次（矮人「連擊」各兩次）
+ *   - 攻擊擲 d20 ≥ 門檻就命中；目標在森林／山地，射擊方劣勢；目標被標記，攻擊方優勢
+ *   - 重傷（血量低於一半）：移動 −1、命中門檻 +2（矮人不受影響）
+ *   - 反擊：自己的隊員都動完、對方還有隊員沒動時，可以讓一名已行動的隊員做 1 個動作
+ *   - 每回合結束時佔領據點的一方，每個據點得 1 分；4 回合後比總分；全滅提前結束
  */
 #ifndef GAME_H
 #define GAME_H
 
 #include <stdint.h>
 
-#define MAP_W 11
-#define MAP_H 7
+#define MAP_W 13
+#define MAP_H 9
 #define NUM_SEATS 2
-#define UNITS_PER_SEAT 4
-#define NUM_UNITS (NUM_SEATS * UNITS_PER_SEAT) /* 席位 0 → 0–3，席位 1 → 4–7 */
-#define MAX_OBJECTIVES 3
-#define MAX_ROUNDS 5
+#define UNITS_PER_SEAT 8                       /* 每一席最多幾名；實際人數看陣營 */
+#define NUM_UNITS (NUM_SEATS * UNITS_PER_SEAT) /* 席位 0 → 0–7，席位 1 → 8–15 */
+#define MAX_OBJECTIVES 4
+#define MAX_ROUNDS 4
 #define AP_PER_ACTIVATION 2
 #define DICE_SIDES 20
 #define CHARGE_EXTRA_MOVE 2
-#define TURN_SECONDS 45   /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
+#define TURN_SECONDS 45 /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
+#define MAX_RAGE 6
+#define COUNTER_MOVE 1 /* 反擊時最多移動多少 */
+#define RAGE_ROLL 18 /* 綠皮擲出這個點數以上存 1 點怒氣 */
 
 typedef enum {
     TILE_PLAIN = 0,
@@ -45,16 +49,74 @@ typedef struct {
     Tile tiles[MAP_H][MAP_W]; /* tiles[y][x] */
     int obj_n;
     int obj_x[MAX_OBJECTIVES], obj_y[MAX_OBJECTIVES];
+    /* 出生點：靠中線的排前面；席位 1 的第 i 個是席位 0 第 i 個的對稱點 */
     int spawn_x[NUM_SEATS][UNITS_PER_SEAT], spawn_y[NUM_SEATS][UNITS_PER_SEAT];
 } Map;
 
 typedef enum {
-    UNIT_ASSAULT = 0,
-    UNIT_SNIPER,
-    UNIT_MEDIC,
-    UNIT_SCOUT,
+    FAC_KINGDOM = 0, /* 王國遊騎隊 */
+    FAC_DWARF,       /* 矮人鐵衛 */
+    FAC_GREENSKIN,   /* 綠皮戰幫 */
+    FAC_PLAGUE,      /* 腐沼教團 */
+    FACTION_COUNT,
+} Faction;
+
+typedef enum {
+    /* 王國遊騎隊 */
+    U_SWORDSMAN = 0,
+    U_LONGBOW,
+    U_PRIEST,
+    U_RANGER,
+    /* 矮人鐵衛 */
+    U_DW_CAPTAIN,
+    U_DW_SHIELD,
+    U_DW_GUNNER,
+    U_DW_RUNESMITH,
+    U_DW_BERSERKER,
+    /* 綠皮戰幫 */
+    U_GS_WARBOSS,
+    U_GS_GOBLIN,
+    U_GS_AXE,
+    U_GS_SPEAR,
+    U_GS_TROLL,
+    U_GS_SHAMAN,
+    /* 腐沼教團 */
+    U_PL_PRIEST,
+    U_PL_HULK,
+    U_PL_BANNER,
+    U_PL_ARCHER,
+    U_PL_LEECH,
+    U_PL_ASSASSIN,
     UNIT_TYPE_COUNT,
 } UnitType;
+
+/* 主動技能（花行動點） */
+typedef enum {
+    SK_NONE = 0,
+    SK_CHARGE,  /* 劍士：衝鋒（另有專用指令 CHARGE） */
+    SK_AIM,     /* 長弓手：瞄準（AIM） */
+    SK_HEAL,    /* 牧師：治療（HEAL），也會解除感染 */
+    SK_MARK,    /* 遊俠：標記（MARK） */
+    SK_COMMAND, /* 鐵衛隊長：號令，相鄰隊友下次攻擊門檻 −2 */
+    SK_ENGRAVE, /* 符文匠：刻印，相鄰隊友下次攻擊傷害 +3 */
+    SK_WARCRY,  /* 戰酋：戰嚎，2 格內隊友本回合移動 +1（每回合一次） */
+    SK_EXPLODE, /* 自爆哥布林：引爆，周圍 1 格（含斜角）所有單位受傷，自己陣亡 */
+    SK_FRENZY,  /* 薩滿：狂熱，全隊怒氣 +2（每回合一次） */
+    SK_SPREAD,  /* 疫病祭司：散播，2 格內敵人感染（每回合一次） */
+    SK_DRAIN,   /* 屍蛆術士：汲取，射程內感染的敵人受傷，自己或相鄰隊友回等量的血 */
+} Skill;
+
+/* 被動能力 */
+enum {
+    PA_SHIELDWALL = 1 << 0, /* 盾衛：相鄰隊友被射擊時，射擊方劣勢 */
+    PA_VOLLEY = 1 << 1,     /* 火銃手：同一次啟動的第二發射擊門檻 −2 */
+    PA_CLEAVE = 1 << 2,     /* 斧狂戰士：近戰命中時，目標相鄰的另一名敵人受 1 點傷害 */
+    PA_PIERCE = 1 << 3,     /* 投矛手：射擊無視掩體 */
+    PA_REGEN = 1 << 4,      /* 洞穴巨魔：每次啟動開始時回 2 血 */
+    PA_PUSSKIN = 1 << 5,    /* 腐屍巨漢：近戰攻擊它的敵人會被感染 */
+    PA_STENCH = 1 << 6,     /* 瘟疫旗手：2 格內的敵人命中門檻 +2 */
+    PA_EXECUTE = 1 << 7,    /* 骨刃刺客：對感染的目標傷害 +2 */
+};
 
 /* 傷害骰：n 顆 sides 面骰加上 bonus */
 typedef struct {
@@ -62,39 +124,64 @@ typedef struct {
 } Dice;
 
 typedef struct {
-    const char *name;  /* 協定裡用的名字，例如 "ASSAULT" */
+    const char *name;  /* 協定裡用的名字，例如 "SWORDSMAN" */
     const char *label; /* 畫面上的中文名稱 */
+    Faction faction;
     int max_hp;
     int move;
-    int range;
+    int range;      /* 0 表示不能射擊 */
     int shoot_need; /* 射擊門檻 = shoot_need + 距離 / 2 */
     Dice shoot_dmg;
-    int melee_need;
+    int melee_need; /* 0 表示不能近戰 */
     Dice melee_dmg;
+    Skill skill;
+    int passive; /* PA_* */
+    int ctrl;    /* 控制值：據點由附近控制值總和較高的一方佔領（精英 2、雜兵 1、哥布林 0） */
 } UnitStats;
 
+typedef struct {
+    const char *name;  /* 協定裡用的名字 */
+    const char *label; /* 中文名稱 */
+    int count;
+    UnitType roster[UNITS_PER_SEAT]; /* 固定陣容 */
+} FactionInfo;
+
 extern const UnitStats UNIT_STATS[UNIT_TYPE_COUNT];
-extern const Dice HEAL_DICE;                     /* 治療回復量 */
+extern const FactionInfo FACTIONS[FACTION_COUNT];
+extern const Dice HEAL_DICE;    /* 牧師治療 */
+extern const Dice EXPLODE_DICE; /* 自爆哥布林 */
+extern const Dice DRAIN_DICE;   /* 屍蛆術士 */
 extern const int TILE_MOVE_COST[TILE_TYPE_COUNT]; /* 0 表示不能走 */
 
 typedef struct {
+    int present; /* 這個位置有沒有隊員（人少的陣營後面幾格是空的） */
     int id;
     int owner_seat;
     UnitType type;
     int x, y;
-    int hp;     /* ≤ 0 表示陣亡 */
-    int done;   /* 本回合行動過了 */
-    int marked; /* 被偵察兵標記，到回合結束 */
+    int hp;        /* ≤ 0 表示陣亡 */
+    int done;      /* 本回合行動過了 */
+    int marked;    /* 被遊俠標記，到回合結束 */
+    int infected;  /* 感染：每次啟動開始時扣 1 血，治療才會解除 */
+    int countered; /* 本回合反擊過了 */
+    int buff_need; /* 下次攻擊的門檻調整（號令 −2），用掉就歸零 */
+    int buff_dmg;  /* 下次攻擊的傷害加成（刻印 +3），用掉就歸零 */
+    int move_bonus; /* 本回合移動加成（戰嚎） */
+    int skill_used; /* 本回合用過「每回合一次」的技能 */
 } Unit;
 
 typedef struct {
     Map map;
+    Faction faction[NUM_SEATS];
     int round;       /* 目前是第幾回合，從 1 開始 */
-    int turn_seat;   /* 輪到哪一席啟動 */
+    int turn_seat;   /* 輪到哪一席 */
     int active_unit; /* -1 表示沒有啟動中的隊員 */
     int ap;          /* 啟動中隊員剩下的行動點 */
+    int counter;     /* 1：輪到的一方是「反擊」，只能選已行動的隊員做 1 個動作，或放棄 */
     int moved;       /* 啟動中隊員這次啟動移動過 */
-    int aimed;       /* 啟動中的狙擊手已經瞄準 */
+    int aimed;       /* 啟動中的長弓手已經瞄準 */
+    int shots, melees; /* 這次啟動已經射擊、近戰幾次 */
+    int rage[NUM_SEATS]; /* 綠皮的怒氣 */
     int score[NUM_SEATS];
     Unit units[NUM_UNITS];
     uint32_t last_seq; /* 最後套用的事件流水號 */
@@ -110,7 +197,9 @@ typedef enum {
     EV_HEAL,
     EV_AIM,
     EV_MARK,
+    EV_SKILL,  /* 其他陣營的主動技能，依 unit 的兵種決定效果 */
     EV_END_ACT,
+    EV_PASS,    /* 放棄這次反擊 */
     EV_TIMEOUT, /* 回合逾時：unit 的行動直接結束（還沒啟動的也算行動過） */
     EV_ROUND,
     EV_GAME_OVER,
@@ -133,11 +222,15 @@ typedef struct {
     uint32_t seq;
     int unit;                  /* 做動作的隊員 */
     int x, y;                  /* MOVE / CHARGE 的目的地 */
-    int target;                /* ATTACK / CHARGE / HEAL / MARK */
+    int target;                /* ATTACK / CHARGE / HEAL / MARK / SKILL 的對象（SKILL 沒有對象時 -1） */
     AttackKind kind;           /* ATTACK（CHARGE 一定是近戰） */
-    int roll, roll2;           /* ATTACK / CHARGE：d20；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
-    int need, hit, dmg;        /* ATTACK / CHARGE：門檻、是否命中、傷害（已含瞄準加倍） */
-    int amount;                /* HEAL：回復量 */
+    int roll, roll2;           /* d20；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
+    int reroll;                /* 綠皮花怒氣重擲的那一顆，沒有就是 0 */
+    int need, hit, dmg;        /* 門檻、是否命中、傷害（已含所有加成與減免） */
+    int splash;                /* 斧狂戰士波及的另一名敵人，沒有就是 -1 */
+    int rage;                  /* 攻擊或技能之後，攻擊方的怒氣（只有綠皮有意義） */
+    int amount;                /* HEAL / SKILL：回復量或技能的數值 */
+    int aux;                   /* SKILL：汲取時回血的隊員 */
     int round, score0, score1; /* ROUND：剛結束的回合與結算後的總分 */
     int winner_seat;           /* GAME_OVER；-1 表示平手 */
     OverReason reason;         /* GAME_OVER */
@@ -160,46 +253,58 @@ typedef enum {
 
 const char *err_name(ErrCode e);
 const char *over_reason_name(OverReason r);
+int faction_from_name(const char *name); /* 找不到回傳 -1 */
+const char *unit_glyph(UnitType t); /* 兵種名稱的第一個字，畫面上當代號用，例如「劍」 */
+const char *skill_name(Skill s);    /* 技能的中文名稱；沒有技能回傳 NULL */
 
 /* 地圖檔格式見 maps/map01.txt 開頭的說明 */
 int map_load(Map *m, int id, const char *path);
 
-/* 開局狀態：每席突擊、狙擊、醫療、偵察各一，放在地圖的出生點 */
-void game_init(GameState *g, const Map *m);
+/* 開局狀態：雙方照陣營的固定陣容放在出生點 */
+void game_init(GameState *g, const Map *m, Faction f0, Faction f1);
 
 /* ---- 查詢（純函式） ---- */
 int seat_of_unit(int unit_id);
-int unit_alive(const Unit *u);
+int unit_alive(const Unit *u); /* 有這個隊員而且還活著 */
+const UnitStats *stats_of(const Unit *u);
 int distance(int x1, int y1, int x2, int y2);
 int in_bounds(int x, int y);
 int unit_at(const GameState *g, int x, int y); /* 活著的單位編號，沒有就 -1 */
-int tile_free(const GameState *g, int x, int y); /* 在地圖內、可以走、沒有活著的單位 */
+int tile_free(const GameState *g, int x, int y);
 int tile_is_cover(const GameState *g, int x, int y);
-/* 從 unit 現在的位置走到 (x,y) 的最小花費（其他單位會擋路）；走不到回傳 -1 */
-int move_cost(const GameState *g, int unit, int x, int y);
+int is_injured(const GameState *g, int unit); /* 重傷而且會受影響（矮人不受影響） */
+int move_budget(const GameState *g, int unit); /* 這次移動最多花多少 */
+int move_cost(const GameState *g, int unit, int x, int y); /* 走不到回傳 -1 */
+int attack_limit(const GameState *g, int unit); /* 一次啟動射擊、近戰各幾次 */
 int can_activate_any(const GameState *g, int seat);
-int game_round_over(const GameState *g); /* 雙方都沒有可啟動的隊員 */
+int can_counter_any(const GameState *g, int seat);
+int game_round_over(const GameState *g);
 int seat_wiped_out(const GameState *g, int seat);
-/* 逾時時要結束誰：有啟動中的隊員就是他，不然是輪到的一方第一名可以啟動的隊員 */
-int timeout_unit(const GameState *g);
-int objective_owner(const GameState *g, int i); /* 據點 i 現在由哪一席佔領，-1 表示沒有 */
-/* 攻擊門檻（含距離）；mode 回傳 +1 優勢、-1 劣勢、0 一般 */
+int timeout_unit(const GameState *g); /* 逾時要結束誰；反擊中沒選人時回傳 -1（改送 PASS） */
+int objective_owner(const GameState *g, int i);
 int attack_need(const GameState *g, int attacker, int target, AttackKind kind);
-int attack_mode(const GameState *g, int attacker, int target, AttackKind kind);
-/* 這一回合結算後的總分 */
+int attack_mode(const GameState *g, int attacker, int target, AttackKind kind); /* +1 優勢、-1 劣勢 */
 void round_scores(const GameState *g, int score[NUM_SEATS]);
+/* 傷害的最終值：加上各種加成後，再套用目標的減免（腐皮） */
+int final_damage(const GameState *g, int attacker, int target, AttackKind kind, int rolled);
+/* 斧狂戰士命中後波及誰（目標相鄰的另一名敵人，編號最小的）；沒有回傳 -1 */
+int cleave_target(const GameState *g, int attacker, int target);
+/* 汲取時回血給誰（自己或相鄰隊友裡缺血最多的） */
+int drain_heal_target(const GameState *g, int unit);
 
 /* ---- 驗證：seat 是送指令的那一方 ---- */
 ErrCode validate_activate(const GameState *g, int seat, int unit);
 ErrCode validate_move(const GameState *g, int seat, int unit, int x, int y);
 ErrCode validate_shoot(const GameState *g, int seat, int unit, int target);
 ErrCode validate_melee(const GameState *g, int seat, int unit, int target);
-/* 衝鋒：突擊兵用整次啟動（2 點）走到 (x,y)（移動力 +2），再對相鄰的 target 近戰 */
 ErrCode validate_charge(const GameState *g, int seat, int unit, int target, int x, int y);
 ErrCode validate_aim(const GameState *g, int seat, int unit);
 ErrCode validate_heal(const GameState *g, int seat, int unit, int target);
 ErrCode validate_mark(const GameState *g, int seat, int unit, int target);
+/* 其他陣營的技能；不需要對象的技能 target 給 -1 */
+ErrCode validate_skill(const GameState *g, int seat, int unit, int target);
 ErrCode validate_end(const GameState *g, int seat, int unit);
+ErrCode validate_pass(const GameState *g, int seat);
 
 /* 套用事件。不做驗證：事件一定是 server 驗證過才送出的。 */
 void apply_event(GameState *g, const Event *ev);

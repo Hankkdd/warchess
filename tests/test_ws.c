@@ -166,7 +166,10 @@ static int ws_recv(int fd, char *out, size_t sz)
 static int ws_expect(int fd, const char *prefix)
 {
     char line[PROTO_MAX_LINE];
-    if (!ws_recv(fd, line, sizeof(line))) {
+    int got;
+    while ((got = ws_recv(fd, line, sizeof(line))) && strncmp(line, "FACTION ", 8) == 0)
+        ; /* 進房時的陣營通知，這裡不檢查 */
+    if (!got) {
         fprintf(stderr, "  網頁端期待「%s」，沒收到 frame\n", prefix);
         return 0;
     }
@@ -183,6 +186,8 @@ static int tcp_expect(int fd, LineBuf *lb, const char *prefix)
     char line[PROTO_MAX_LINE];
     for (;;) {
         int r = linebuf_pop(lb, line, sizeof(line));
+        if (r == 1 && strncmp(line, "FACTION ", 8) == 0)
+            continue; /* 進房時的陣營通知，這裡不檢查 */
         if (r == 1)
             break;
         char chunk[512];

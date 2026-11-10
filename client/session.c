@@ -148,8 +148,7 @@ static const char *unit_label(const GameState *g, int id)
     static int k = 0;
     k = (k + 1) % 4;
     const Unit *u = &g->units[id];
-    static const char *short_name[UNIT_TYPE_COUNT] = {"突", "狙", "醫", "偵"};
-    snprintf(buf[k], sizeof(buf[k]), "%s%d", short_name[u->type], id);
+    snprintf(buf[k], sizeof(buf[k]), "%s%d", unit_glyph(u->type), id);
     return buf[k];
 }
 
@@ -177,11 +176,15 @@ static void describe_event(Session *s, const Event *e)
         break;
     case EV_ATTACK:
     case EV_CHARGE: {
-        char dice[48];
+        char dice[96];
         /* 優勢或劣勢只看目標有沒有被標記、站在哪裡，套用攻擊後都沒變，可以直接算 */
         int mode = attack_mode(g, e->unit, e->target, e->kind);
         if (e->roll2)
             snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
+        if (e->reroll) { /* 綠皮花怒氣重擲 */
+            size_t l = strlen(dice);
+            snprintf(dice + l, sizeof(dice) - l, "，怒氣重擲 %d", e->reroll);
+        }
         else
             snprintf(dice, sizeof(dice), "擲 %d", e->roll);
         const char *verb = e->type == EV_CHARGE ? "衝鋒" : e->kind == ATK_MELEE ? "近戰" : "射擊";
@@ -203,6 +206,25 @@ static void describe_event(Session *s, const Event *e)
         break;
     case EV_MARK:
         add_log(s, "%s 標記了 %s（全隊攻擊它時取得優勢）", unit_label(g, e->unit), unit_label(g, e->target));
+        break;
+    case EV_SKILL: {
+        const char *who = unit_label(g, e->unit);
+        switch (stats_of(&g->units[e->unit])->skill) {
+        case SK_COMMAND: add_log(s, "%s 號令 %s（下次攻擊門檻 −2）", who, unit_label(g, e->target)); break;
+        case SK_ENGRAVE: add_log(s, "%s 刻印 %s（下次攻擊傷害 +3）", who, unit_label(g, e->target)); break;
+        case SK_WARCRY:  add_log(s, "%s 戰嚎（附近隊友本回合移動 +1）", who); break;
+        case SK_EXPLODE: add_log(s, "%s 引爆！周圍單位各受 %d 傷害", who, e->amount); break;
+        case SK_FRENZY:  add_log(s, "%s 狂熱（怒氣 %d）", who, e->rage); break;
+        case SK_SPREAD:  add_log(s, "%s 散播瘟疫（附近敵人感染）", who); break;
+        case SK_DRAIN:
+            add_log(s, "%s 汲取 %s %d 點，%s 回復", who, unit_label(g, e->target), e->amount, unit_label(g, e->aux));
+            break;
+        default: break;
+        }
+        break;
+    }
+    case EV_PASS:
+        add_log(s, "放棄反擊");
         break;
     case EV_END_ACT:
         add_log(s, "%s 結束行動", unit_label(g, e->unit));
@@ -311,6 +333,10 @@ void session_handle_line(Session *s, const char *line)
     case SM_PLAYER_BACK:
         add_log(s, "%s 重新連線回來了", m.name);
         set_status(s, session_my_turn(s) ? "對手回來了，輪到你" : "對手回來了，等對手行動");
+        break;
+    case SM_FACTION:
+        if (m.seat >= 0 && m.seat < NUM_SEATS)
+            s->faction[m.seat] = m.faction;
         break;
     case SM_TIMER:
         s->turn_limit = m.limit;
@@ -532,6 +558,39 @@ int session_charge_spot(const Session *s, int target, int *x, int *y)
         }
     }
     return best >= 0;
+}
+
+ErrCode session_skill(Session *s, int target)
+{
+    int u = s->g.active_unit;
+    return submit(s, validate_skill(&s->g, s->seat, u, target),
+                  (Cmd){.type = CMD_SKILL, .unit = u, .target = target});
+}
+
+ErrCode session_pass(Session *s)
+{
+    if (s->phase != PH_PLAYING || s->pending || s->awaiting_sync) {
+        set_status(s, "現在不能放棄反擊");
+        return E_BAD_STATE;
+    }
+    ErrCode e = validate_pass(&s->g, s->seat);
+    if (e != OK) {
+        set_status(s, "現在不是反擊的時機");
+        return e;
+    }
+    send_cmd(s, (Cmd){.type = CMD_PASS});
+    s->pending = 1;
+    s->changed = 1;
+    return OK;
+}
+
+void session_pick_faction(Session *s, Faction f)
+{
+    if (s->phase != PH_ROOM || s->ready_sent) {
+        set_status(s, "要在房間裡、按準備之前選陣營");
+        return;
+    }
+    send_cmd(s, (Cmd){.type = CMD_PICK_FACTION, .faction = f});
 }
 
 ErrCode session_end(Session *s)

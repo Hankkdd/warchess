@@ -28,13 +28,13 @@ typedef struct {
     void *roll_ctx;
 } Match;
 
-void match_start(Match *m, const Map *map, RollFn roll, void *roll_ctx);
+void match_start(Match *m, const Map *map, Faction f0, Faction f1, RollFn roll, void *roll_ctx);
 
-/* 處理對局指令（ACTIVATE、MOVE、SHOOT、MELEE、CHARGE、AIM、HEAL、MARK、END_ACTIVATION）。
+/* 處理對局指令（ACTIVATE、MOVE、SHOOT、MELEE、CHARGE、AIM、HEAL、MARK、SKILL、END_ACTIVATION、PASS）。
  * 不合法就回傳錯誤代碼、狀態不變、out->n == 0；合法就回傳 OK，out 是要廣播的事件。 */
 ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out);
 
-/* 回合逾時：結束目前這次啟動（見 timeout_unit） */
+/* 回合逾時：結束目前這次啟動（見 timeout_unit）；反擊的機會逾時就當作放棄 */
 void match_timeout(Match *m, EventList *out);
 
 /* 投降或斷線：loser_seat 判負 */

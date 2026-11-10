@@ -13,8 +13,8 @@
 
 #include "game.h"
 
-#define PROTO_MAX_LINE 512
-#define PROTO_MAX_ARGS 32 /* SNAPSHOT 有 11 + NUM_UNITS 個欄位 */
+#define PROTO_MAX_LINE 1024 /* 8 + 8 名隊員的快照要放得下 */
+#define PROTO_MAX_ARGS 48 /* SNAPSHOT 有 18 + 最多 NUM_UNITS 個欄位 */
 #define PROTO_MAX_NAME 16 /* 暱稱：英數字，1–15 字 */
 
 /* ---- 拆行 ---- */
@@ -53,7 +53,10 @@ typedef enum {
     CMD_AIM,
     CMD_HEAL,
     CMD_MARK,
+    CMD_SKILL,        /* 其他陣營的主動技能：unit target（沒有對象給 -1） */
     CMD_END_ACTIVATION,
+    CMD_PASS,         /* 放棄這次反擊 */
+    CMD_PICK_FACTION, /* 房間等待時選陣營 */
     CMD_SYNC,
     CMD_LEAVE,
     CMD_PING,
@@ -67,7 +70,8 @@ typedef struct {
     int room_id;               /* JOIN_ROOM */
     int unit;                  /* 對局指令都有：做動作的隊員 */
     int x, y;                  /* MOVE / CHARGE 的目的地 */
-    int target;                /* SHOOT / MELEE / CHARGE / HEAL / MARK */
+    int target;                /* SHOOT / MELEE / CHARGE / HEAL / MARK / SKILL */
+    int faction;               /* PICK_FACTION */
 } Cmd;
 
 /* 格式錯誤（類型未知、參數數量不對、不是數字、暱稱不合法）回傳 E_PARSE */
@@ -85,6 +89,7 @@ typedef enum {
     SM_PLAYER_DISCONNECTED, /* name seconds：對手斷線，席位保留幾秒 */
     SM_PLAYER_BACK,   /* name：對手重連回來 */
     SM_TIMER,         /* limit seconds：每次啟動的限時、這一次還剩幾秒 */
+    SM_FACTION,       /* seat faction：房間裡某一席選了哪個陣營 */
     SM_SNAPSHOT,      /* snap（不含地圖格子，只有 snap.map.id） */
     SM_EVENT,         /* ev：EV_* 與 GAME_OVER */
     SM_ERR,           /* err message */
@@ -101,6 +106,7 @@ typedef struct {
     char token[PROTO_TOKEN_LEN]; /* WELCOME */
     int seconds;      /* PLAYER_DISCONNECTED：保留秒數；TIMER：剩餘秒數 */
     int limit;        /* TIMER：限時 */
+    int faction;      /* FACTION */
     GameState snap;
     Event ev;
     ErrCode err;

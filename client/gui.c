@@ -192,8 +192,6 @@ static int button(const char *label, Rectangle r, int enabled)
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-static const char TYPE_CHAR[UNIT_TYPE_COUNT] = {'A', 'S', 'M', 'R'};
-static const char *SKILL_NAME[UNIT_TYPE_COUNT] = {"衝鋒", "瞄準", "治療", "標記"};
 
 /* ---- 動作模式：先選要做什麼，再點目標 ---- */
 
@@ -242,8 +240,8 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
         *chance = hit_chance(g, act, who, ATK_MELEE);
         return 1;
     case MODE_SKILL:
-        switch (g->units[act].type) {
-        case UNIT_ASSAULT: {
+        switch (stats_of(&g->units[act])->skill) {
+        case SK_CHARGE: {
             int x, y;
             if (!session_charge_spot(s, who, &x, &y))
                 return 0;
@@ -251,12 +249,19 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
             *chance = hit_chance(g, act, who, ATK_MELEE);
             return 1;
         }
-        case UNIT_MEDIC:
+        case SK_HEAL:
             *col = HEAL_HINT;
             return validate_heal(g, me, act, who) == OK;
-        case UNIT_SCOUT:
+        case SK_MARK:
             *col = MARK_HINT;
             return validate_mark(g, me, act, who) == OK;
+        case SK_COMMAND:
+        case SK_ENGRAVE: /* 對隊友 */
+            *col = HEAL_HINT;
+            return validate_skill(g, me, act, who) == OK;
+        case SK_DRAIN:
+            *col = (Color){190, 120, 255, 255};
+            return validate_skill(g, me, act, who) == OK;
         default:
             return 0;
         }
@@ -422,7 +427,19 @@ static void draw_unit3d(Session *s, int i, int flash)
     if (flash)
         col = WHITE;
     Color dark = ColorBrightness(col, -0.4f);
-    float scale = u->type == UNIT_SCOUT ? 0.85f : 1.0f;
+    /* 第三段才會給各陣營專屬造型；先把新兵種對應到四種基本造型 */
+    int style;
+    switch (u->type) {
+    case U_LONGBOW: case U_DW_GUNNER: case U_GS_SPEAR: case U_PL_ARCHER: style = 1; break;          /* 長兵器 */
+    case U_PRIEST: case U_DW_RUNESMITH: case U_GS_SHAMAN: case U_PL_PRIEST: case U_PL_LEECH: style = 2; break; /* 施法 */
+    case U_RANGER: case U_GS_GOBLIN: case U_PL_BANNER: style = 3; break;                            /* 輕裝 */
+    default: style = 0; break;                                                                       /* 近戰 */
+    }
+    float scale = style == 3 ? 0.85f : 1.0f;
+    if (u->type == U_GS_GOBLIN)
+        scale = 0.7f;
+    if (u->type == U_GS_TROLL || u->type == U_PL_HULK || u->type == U_DW_SHIELD)
+        scale = 1.2f;
     float face = u->owner_seat == 0 ? 1.0f : -1.0f; /* 武器朝向敵方 */
 
     if (i == g->active_unit)
@@ -442,25 +459,25 @@ static void draw_unit3d(Session *s, int i, int flash)
     rlScalef(UNIT_SCALE, UNIT_SCALE, UNIT_SCALE);
     rlTranslatef(-b.x, -b.y, -b.z);
 
-    float body_h = 0.42f * scale, body_r = (u->type == UNIT_ASSAULT ? 0.22f : 0.18f) * scale;
+    float body_h = 0.42f * scale, body_r = (style == 0 ? 0.22f : 0.18f) * scale;
     DrawCylinder(b, body_r * 0.85f, body_r, body_h, 12, col);
     DrawCylinderWires(b, body_r * 0.85f, body_r, body_h, 12, dark);
     Vector3 head = {b.x, b.y + body_h + 0.12f * scale, b.z};
     DrawSphere(head, 0.13f * scale, ColorBrightness(col, 0.25f));
 
-    switch (u->type) {
-    case UNIT_ASSAULT: /* 肩甲加短槍 */
+    switch (style) {
+    case 0: /* 肩甲加短槍 */
         shaded_box((Vector3){b.x, b.y + body_h - 0.04f, b.z}, 0.52f, 0.1f, 0.24f, dark);
         shaded_box((Vector3){b.x + 0.22f * face, b.y + 0.26f, b.z + 0.1f}, 0.3f, 0.07f, 0.07f, (Color){50, 50, 50, 255});
         break;
-    case UNIT_SNIPER: /* 長槍 */
+    case 1: /* 長槍 */
         shaded_box((Vector3){b.x + 0.3f * face, b.y + 0.3f, b.z + 0.08f}, 0.72f, 0.05f, 0.05f, (Color){40, 40, 40, 255});
         break;
-    case UNIT_MEDIC: /* 頭上的紅十字 */
+    case 2: /* 頭上的紅十字 */
         shaded_box((Vector3){head.x, head.y + 0.22f, head.z}, 0.26f, 0.08f, 0.08f, (Color){230, 40, 40, 255});
         shaded_box((Vector3){head.x, head.y + 0.22f, head.z}, 0.08f, 0.08f, 0.26f, (Color){230, 40, 40, 255});
         break;
-    case UNIT_SCOUT: /* 天線 */
+    case 3: /* 天線 */
         DrawCylinder((Vector3){b.x - 0.1f, head.y, b.z - 0.05f}, 0.012f, 0.012f, 0.4f, 4, (Color){40, 40, 40, 255});
         DrawSphere((Vector3){b.x - 0.1f, head.y + 0.42f, b.z - 0.05f}, 0.035f, (Color){240, 80, 80, 255});
         break;
@@ -598,8 +615,8 @@ static void draw_overlay2d(Session *s)
         Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + 0.95f * UNIT_SCALE, b.z}, cam, VIEW_W, VIEW_H);
         p.x += BOARD_X;
         p.y += BOARD_Y;
-        char label[8];
-        snprintf(label, sizeof(label), "%c%d", TYPE_CHAR[u->type], i);
+        char label[16];
+        snprintf(label, sizeof(label), "%s%d", unit_glyph(u->type), i);
         float w = text_w(label, 16);
         DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
         text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
@@ -723,8 +740,8 @@ static void draw_dice_panel(Session *s)
     char head[96];
     const Unit *a = &g->units[dice.from], *d = &g->units[dice.to];
     const char *verb = dice.charge ? "衝鋒" : dice.melee ? "近戰" : "射擊";
-    snprintf(head, sizeof(head), "%c%d %s %s → %c%d %s", TYPE_CHAR[a->type], dice.from, UNIT_STATS[a->type].label, verb,
-             TYPE_CHAR[d->type], dice.to, UNIT_STATS[d->type].label);
+    snprintf(head, sizeof(head), "%s%d %s %s → %s%d %s", unit_glyph(a->type), dice.from, UNIT_STATS[a->type].label,
+             verb, unit_glyph(d->type), dice.to, UNIT_STATS[d->type].label);
     text(head, x + 14, y + 10, 18, Fade(TEXT, alpha));
 
     /* 滾動中：每 0.05 秒換一個亂數；停下來後顯示真正的點數 */
@@ -942,23 +959,34 @@ static void draw_panel(Session *s)
 
     if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
         for (int seat = 0; seat < NUM_SEATS; seat++) {
+            char fh[64];
+            snprintf(fh, sizeof(fh), "%s%s", FACTIONS[g->faction[seat]].label, seat == s->seat ? "（你）" : "");
+            text(fh, x, y, 17, SEAT_COLOR[seat]);
+            if (g->faction[seat] == FAC_GREENSKIN) {
+                char rg[32];
+                snprintf(rg, sizeof(rg), "怒氣 %d／%d", g->rage[seat], MAX_RAGE);
+                text(rg, x + 200, y, 17, (Color){255, 120, 80, 255});
+            }
+            y += 21;
             for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
                 Unit *u = &g->units[i];
+                if (!u->present)
+                    continue; /* 人少的陣營後面是空位 */
                 const UnitStats *st = &UNIT_STATS[u->type];
                 if (unit_alive(u))
-                    snprintf(buf, sizeof(buf), "%c%d %s  血 %d/%d  移 %d 射 %d%s%s", TYPE_CHAR[u->type], i, st->label,
-                             u->hp, st->max_hp, st->move, st->range, u->marked ? "  被標記" : "",
+                    snprintf(buf, sizeof(buf), "%s%d %s  血 %d/%d%s%s%s", unit_glyph(u->type), i, st->label, u->hp,
+                             st->max_hp, u->infected ? "  感染" : "", u->marked ? "  被標記" : "",
                              u->done ? "  已動" : "");
                 else
-                    snprintf(buf, sizeof(buf), "%c%d %s  陣亡", TYPE_CHAR[u->type], i, st->label);
+                    snprintf(buf, sizeof(buf), "%s%d %s  陣亡", unit_glyph(u->type), i, st->label);
                 DrawRectangle((int)x, (int)y + 4, 10, 10, SEAT_COLOR[seat]);
-                text(buf, x + 16, y, 17, unit_alive(u) ? TEXT : DIM);
-                y += 21;
+                text(buf, x + 16, y, 16, unit_alive(u) ? TEXT : DIM);
+                y += 19;
             }
             y += 6;
         }
         if (g->active_unit >= 0) {
-            snprintf(buf, sizeof(buf), "啟動中：%c%d %s，剩 %d 點%s", TYPE_CHAR[g->units[g->active_unit].type],
+            snprintf(buf, sizeof(buf), "啟動中：%s%d %s，剩 %d 點%s", unit_glyph(g->units[g->active_unit].type),
                      g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->ap,
                      g->aimed ? "，已瞄準" : "");
             text(buf, x, y, 19, (Color){255, 220, 80, 255});
@@ -1010,14 +1038,39 @@ static void lobby_ui(Session *s)
 static void room_ui(Session *s)
 {
     float cx = BOARD_X + VIEW_W / 2.0f;
-    char buf[64];
+    char buf[96];
     snprintf(buf, sizeof(buf), "房號 %d", s->room_id);
-    text(buf, cx - text_w(buf, 40) / 2, BOARD_Y + 80, 40, TEXT);
+    text(buf, cx - text_w(buf, 36) / 2, BOARD_Y + 20, 36, TEXT);
     const char *who = s->opponent[0] ? s->opponent : "等待對手加入…";
-    text(who, cx - text_w(who, 24) / 2, BOARD_Y + 150, 24, DIM);
-    if (button(s->ready_sent ? "已準備" : "準備", (Rectangle){cx - 110, BOARD_Y + 220, 220, 52}, !s->ready_sent))
+    text(who, cx - text_w(who, 22) / 2, BOARD_Y + 70, 22, DIM);
+
+    /* 選陣營：四個按鈕，選中的有金框；按準備之前都可以換 */
+    static const char *desc[FACTION_COUNT] = {
+        "4 人・萬用：衝鋒、瞄準、治療、標記",
+        "5 人・精英：連擊、不受重傷影響",
+        "8 人・人海：怒氣重擲、衝鋒加傷",
+        "6 人・消耗：感染、腐皮減傷",
+    };
+    text("選擇陣營", cx - text_w("選擇陣營", 20) / 2, BOARD_Y + 108, 20, TEXT);
+    for (int f = 0; f < FACTION_COUNT; f++) {
+        Rectangle r = {cx - 230, BOARD_Y + 140 + f * 62.0f, 460, 54};
+        int mine = s->seat >= 0 && s->faction[s->seat] == (Faction)f;
+        if (mine)
+            DrawRectangleRounded((Rectangle){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 0.3f, 6,
+                                 (Color){255, 220, 80, 255});
+        if (button("", r, !s->ready_sent))
+            session_pick_faction(s, (Faction)f);
+        text(FACTIONS[f].label, r.x + 16, r.y + 6, 22, TEXT);
+        text(desc[f], r.x + 16, r.y + 32, 15, (Color){200, 210, 230, 255});
+    }
+    if (s->opponent[0]) {
+        int opp = s->seat == 0 ? 1 : 0;
+        snprintf(buf, sizeof(buf), "對手的陣營：%s", FACTIONS[s->faction[opp]].label);
+        text(buf, cx - text_w(buf, 18) / 2, BOARD_Y + 396, 18, DIM);
+    }
+    if (button(s->ready_sent ? "已準備" : "準備", (Rectangle){cx - 110, BOARD_Y + 428, 220, 48}, !s->ready_sent))
         session_ready(s);
-    if (button("離開", (Rectangle){cx - 110, BOARD_Y + 290, 220, 44}, 1))
+    if (button("離開", (Rectangle){cx - 110, BOARD_Y + 484, 220, 40}, 1))
         session_leave(s);
 }
 
@@ -1032,7 +1085,8 @@ static void action_bar(Session *s)
     }
 
     float x = BOARD_X, y = BOARD_Y + VIEW_H + 12, w = 112, h = 40, gap = 8;
-    const char *skill = can ? SKILL_NAME[g->units[g->active_unit].type] : "技能"; /* 對手的隊員不顯示 */
+    const char *sk = can ? skill_name(stats_of(&g->units[g->active_unit])->skill) : NULL;
+    const char *skill = sk ? sk : "技能"; /* 對手的隊員、沒有技能的兵種不顯示 */
     const char *labels[4] = {"移動 1", "射擊 2", "近戰 3", NULL};
     char skill_label[32];
     snprintf(skill_label, sizeof(skill_label), "%s 4", skill);
@@ -1045,15 +1099,25 @@ static void action_bar(Session *s)
                                  (Color){255, 220, 80, 255});
         if (button(labels[i], r, can) || (can && IsKeyPressed(KEY_ONE + i))) {
             mode = (ActMode)i;
-            /* 瞄準不用選目標，按下去就送 */
-            if (mode == MODE_SKILL && g->units[g->active_unit].type == UNIT_SNIPER) {
+            /* 不用選目標的技能，按下去就送 */
+            Skill sk_now = mode == MODE_SKILL ? stats_of(&g->units[g->active_unit])->skill : SK_NONE;
+            if (sk_now == SK_AIM) {
                 session_aim(s);
                 mode = MODE_SHOOT;
+            } else if (sk_now == SK_WARCRY || sk_now == SK_EXPLODE || sk_now == SK_FRENZY || sk_now == SK_SPREAD) {
+                session_skill(s, -1);
+                mode = MODE_MOVE;
             }
         }
     }
-    if (button("結束行動 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, can) || (can && IsKeyPressed(KEY_E)))
+    int may_pass = session_my_turn(s) && g->counter && g->active_unit == -1;
+    if (may_pass) { /* 反擊的機會：可以放棄 */
+        if (button("放棄反擊 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, 1) || IsKeyPressed(KEY_E))
+            session_pass(s);
+    } else if (button("結束行動 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, can) ||
+               (can && IsKeyPressed(KEY_E))) {
         session_end(s);
+    }
     if (button("投降", (Rectangle){x + 4 * (w + gap) + 16 + 138, y, 80, h}, s->phase == PH_PLAYING))
         session_leave(s);
 }
@@ -1086,8 +1150,8 @@ static void play_input(Session *s)
         session_melee(s, who);
         break;
     case MODE_SKILL:
-        switch (g->units[g->active_unit].type) {
-        case UNIT_ASSAULT: {
+        switch (stats_of(&g->units[g->active_unit])->skill) {
+        case SK_CHARGE: {
             int cx, cy;
             if (session_charge_spot(s, who, &cx, &cy))
                 session_charge(s, who, cx, cy);
@@ -1095,9 +1159,9 @@ static void play_input(Session *s)
                 session_charge(s, who, -1, -1); /* 讓 session 顯示不能衝鋒的原因 */
             break;
         }
-        case UNIT_MEDIC: session_heal(s, who); break;
-        case UNIT_SCOUT: session_mark(s, who); break;
-        default: break;
+        case SK_HEAL: session_heal(s, who); break;
+        case SK_MARK: session_mark(s, who); break;
+        default: session_skill(s, who); break;
         }
         break;
     }

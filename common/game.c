@@ -4,15 +4,50 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*                          name       label   hp mv rng shoot dmg        melee dmg */
+/* ---- 數值表（調平衡改這裡；設計說明見 docs/factions.md） ---- */
+
+#define D(n, s, b) {n, s, b}
+#define NO_DICE {0, 0, 0}
+
+/*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [UNIT_ASSAULT] = {"ASSAULT", "突擊兵", 12, 3, 3, 8, {1, 6, 0}, 6, {2, 6, 0}},
-    [UNIT_SNIPER]  = {"SNIPER", "狙擊手", 7, 2, 6, 6, {1, 4, 1}, 12, {1, 3, 0}}, /* 試玩回饋：原本 1d6+2、射程 7 太強 */
-    [UNIT_MEDIC]   = {"MEDIC", "醫療兵", 8, 3, 4, 9, {1, 4, 0}, 12, {1, 3, 0}},
-    [UNIT_SCOUT]   = {"SCOUT", "偵察兵", 8, 5, 4, 9, {1, 6, 0}, 10, {1, 4, 0}},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 12, 3, 3, 8, D(1, 6, 0), 6, D(2, 6, 0), SK_CHARGE, 0, 2},
+    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 7, 2, 6, 6, D(1, 4, 1), 12, D(1, 3, 0), SK_AIM, 0, 2},
+    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 8, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_HEAL, 0, 2},
+    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 8, 4, 4, 9, D(1, 6, 0), 10, D(1, 4, 0), SK_MARK, 0, 2},
+
+    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 13, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
+    [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
+    [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 9, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
+    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "符文匠", FAC_DWARF, 9, 3, 3, 9, D(1, 4, 0), 9, D(1, 4, 0), SK_ENGRAVE, 0, 2},
+    [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 11, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
+
+    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 11, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
+    [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 3, 4, 0, 0, NO_DICE, 0, NO_DICE, SK_EXPLODE, 0, 0},
+    [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 7, 3, 0, 0, NO_DICE, 7, D(1, 6, 1), SK_NONE, 0, 1},
+    [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 7, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 0), SK_NONE, PA_PIERCE, 1},
+    [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 14, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
+    [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 6, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
+
+    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 10, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
+    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 18, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
+    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 9, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
+    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 7, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
+    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 7, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
+    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 7, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
+};
+
+const FactionInfo FACTIONS[FACTION_COUNT] = {
+    [FAC_KINGDOM] = {"KINGDOM", "王國遊騎隊", 4, {U_SWORDSMAN, U_LONGBOW, U_PRIEST, U_RANGER}},
+    [FAC_DWARF] = {"DWARF", "矮人鐵衛", 5, {U_DW_SHIELD, U_DW_CAPTAIN, U_DW_GUNNER, U_DW_RUNESMITH, U_DW_BERSERKER}},
+    [FAC_GREENSKIN] = {"GREENSKIN", "綠皮戰幫", 8,
+                       {U_GS_WARBOSS, U_GS_AXE, U_GS_AXE, U_GS_TROLL, U_GS_GOBLIN, U_GS_GOBLIN, U_GS_SPEAR, U_GS_SHAMAN}},
+    [FAC_PLAGUE] = {"PLAGUE", "腐沼教團", 6, {U_PL_HULK, U_PL_PRIEST, U_PL_BANNER, U_PL_ASSASSIN, U_PL_ARCHER, U_PL_LEECH}},
 };
 
 const Dice HEAL_DICE = {1, 6, 2};
+const Dice EXPLODE_DICE = {1, 6, 2};
+const Dice DRAIN_DICE = {1, 4, 1};
 
 const int TILE_MOVE_COST[TILE_TYPE_COUNT] = {
     [TILE_PLAIN] = 1,
@@ -40,6 +75,38 @@ const char *over_reason_name(OverReason r)
     return names[r];
 }
 
+int faction_from_name(const char *name)
+{
+    for (int f = 0; f < FACTION_COUNT; f++)
+        if (strcmp(name, FACTIONS[f].name) == 0)
+            return f;
+    return -1;
+}
+
+const char *unit_glyph(UnitType t)
+{
+    static char glyph[UNIT_TYPE_COUNT][8];
+    if ((unsigned)t >= UNIT_TYPE_COUNT)
+        return "?";
+    if (!glyph[t][0]) { /* 取 UTF-8 的第一個字 */
+        const unsigned char *p = (const unsigned char *)UNIT_STATS[t].label;
+        int len = p[0] < 0x80 ? 1 : p[0] < 0xE0 ? 2 : p[0] < 0xF0 ? 3 : 4;
+        memcpy(glyph[t], p, (size_t)len);
+        glyph[t][len] = '\0';
+    }
+    return glyph[t];
+}
+
+const char *skill_name(Skill s)
+{
+    static const char *names[] = {
+        [SK_NONE] = NULL,      [SK_CHARGE] = "衝鋒", [SK_AIM] = "瞄準",    [SK_HEAL] = "治療",
+        [SK_MARK] = "標記",    [SK_COMMAND] = "號令", [SK_ENGRAVE] = "刻印", [SK_WARCRY] = "戰嚎",
+        [SK_EXPLODE] = "引爆", [SK_FRENZY] = "狂熱", [SK_SPREAD] = "散播",  [SK_DRAIN] = "汲取",
+    };
+    return (unsigned)s < sizeof(names) / sizeof(names[0]) ? names[s] : NULL;
+}
+
 /* ---- 地圖 ---- */
 
 int map_load(Map *m, int id, const char *path)
@@ -50,11 +117,12 @@ int map_load(Map *m, int id, const char *path)
 
     memset(m, 0, sizeof(*m));
     m->id = id;
-    int spawn_n[NUM_SEATS] = {0, 0};
-    int sx[NUM_SEATS][UNITS_PER_SEAT], sy[NUM_SEATS][UNITS_PER_SEAT];
-    int ok = 1;
+    int n0 = 0, ok = 1;
+    int sx[UNITS_PER_SEAT], sy[UNITS_PER_SEAT];
+    char mark[MAP_H][MAP_W];
+    memset(mark, 0, sizeof(mark));
 
-    char line[256];
+    char line[512];
     int y = 0;
     while (ok && y < MAP_H && fgets(line, sizeof(line), f)) {
         if (line[0] == ';' || line[0] == '\n' || line[0] == '\r') /* 註解或空行 */
@@ -65,6 +133,7 @@ int map_load(Map *m, int id, const char *path)
         }
         for (int x = 0; x < MAP_W && ok; x++) {
             Tile t = TILE_PLAIN;
+            mark[y][x] = line[x];
             switch (line[x]) {
             case '.': break;
             case 'f': t = TILE_FOREST; break;
@@ -80,17 +149,15 @@ int map_load(Map *m, int id, const char *path)
                 m->obj_n++;
                 break;
             case '0':
-            case '1': {
-                int s = line[x] - '0';
-                if (spawn_n[s] >= UNITS_PER_SEAT) {
+                if (n0 >= UNITS_PER_SEAT) {
                     ok = 0;
                     break;
                 }
-                sx[s][spawn_n[s]] = x;
-                sy[s][spawn_n[s]] = y;
-                spawn_n[s]++;
+                sx[n0] = x;
+                sy[n0] = y;
+                n0++;
                 break;
-            }
+            case '1': break;
             default: ok = 0; break;
             }
             m->tiles[y][x] = t;
@@ -98,36 +165,53 @@ int map_load(Map *m, int id, const char *path)
         y++;
     }
     fclose(f);
-    if (!ok || y != MAP_H || spawn_n[0] != UNITS_PER_SEAT || spawn_n[1] != UNITS_PER_SEAT)
+    if (!ok || y != MAP_H || n0 != UNITS_PER_SEAT)
         return -1;
 
-    /* 席位 0 由上往下、席位 1 由下往上，兩邊的兵種位置才會對稱 */
+    /* 靠中線（y 接近中間）的出生點排前面，人少的陣營才會站在中間 */
+    for (int i = 0; i < n0; i++)
+        for (int j = i + 1; j < n0; j++) {
+            int di = abs(2 * sy[i] - (MAP_H - 1)), dj = abs(2 * sy[j] - (MAP_H - 1));
+            if (dj < di || (dj == di && (sy[j] < sy[i] || (sy[j] == sy[i] && sx[j] > sx[i])))) {
+                int t = sx[i]; sx[i] = sx[j]; sx[j] = t;
+                t = sy[i]; sy[i] = sy[j]; sy[j] = t;
+            }
+        }
     for (int i = 0; i < UNITS_PER_SEAT; i++) {
-        m->spawn_x[0][i] = sx[0][i];
-        m->spawn_y[0][i] = sy[0][i];
-        m->spawn_x[1][i] = sx[1][UNITS_PER_SEAT - 1 - i];
-        m->spawn_y[1][i] = sy[1][UNITS_PER_SEAT - 1 - i];
+        m->spawn_x[0][i] = sx[i];
+        m->spawn_y[0][i] = sy[i];
+        m->spawn_x[1][i] = MAP_W - 1 - sx[i]; /* 對稱點 */
+        m->spawn_y[1][i] = MAP_H - 1 - sy[i];
+        if (mark[m->spawn_y[1][i]][m->spawn_x[1][i]] != '1')
+            return -1; /* 地圖不對稱 */
     }
     return 0;
 }
 
-void game_init(GameState *g, const Map *m)
+void game_init(GameState *g, const Map *m, Faction f0, Faction f1)
 {
     memset(g, 0, sizeof(*g));
     g->map = *m;
+    g->faction[0] = f0;
+    g->faction[1] = f1;
     g->round = 1;
     g->turn_seat = 0;
     g->active_unit = -1;
     g->winner_seat = -1;
-    for (int i = 0; i < NUM_UNITS; i++) {
-        Unit *u = &g->units[i];
-        int seat = seat_of_unit(i), slot = i % UNITS_PER_SEAT;
-        u->id = i;
-        u->owner_seat = seat;
-        u->type = (UnitType)slot; /* 突擊、狙擊、醫療、偵察 */
-        u->x = m->spawn_x[seat][slot];
-        u->y = m->spawn_y[seat][slot];
-        u->hp = UNIT_STATS[u->type].max_hp;
+    for (int seat = 0; seat < NUM_SEATS; seat++) {
+        const FactionInfo *fi = &FACTIONS[g->faction[seat]];
+        for (int slot = 0; slot < UNITS_PER_SEAT; slot++) {
+            Unit *u = &g->units[seat * UNITS_PER_SEAT + slot];
+            u->id = seat * UNITS_PER_SEAT + slot;
+            u->owner_seat = seat;
+            if (slot >= fi->count)
+                continue; /* 空位 */
+            u->present = 1;
+            u->type = fi->roster[slot];
+            u->x = m->spawn_x[seat][slot];
+            u->y = m->spawn_y[seat][slot];
+            u->hp = UNIT_STATS[u->type].max_hp;
+        }
     }
 }
 
@@ -140,12 +224,23 @@ int seat_of_unit(int unit_id)
 
 int unit_alive(const Unit *u)
 {
-    return u->hp > 0;
+    return u->present && u->hp > 0;
+}
+
+const UnitStats *stats_of(const Unit *u)
+{
+    return &UNIT_STATS[u->type];
 }
 
 int distance(int x1, int y1, int x2, int y2)
 {
     return abs(x1 - x2) + abs(y1 - y2);
+}
+
+static int chebyshev(int x1, int y1, int x2, int y2)
+{
+    int dx = abs(x1 - x2), dy = abs(y1 - y2);
+    return dx > dy ? dx : dy;
 }
 
 int in_bounds(int x, int y)
@@ -156,6 +251,11 @@ int in_bounds(int x, int y)
 static int valid_unit_id(int id)
 {
     return id >= 0 && id < NUM_UNITS;
+}
+
+static Faction faction_of(const GameState *g, int unit)
+{
+    return g->faction[seat_of_unit(unit)];
 }
 
 int unit_at(const GameState *g, int x, int y)
@@ -179,7 +279,24 @@ int tile_is_cover(const GameState *g, int x, int y)
     return t == TILE_FOREST || t == TILE_MOUNTAIN;
 }
 
-/* Dijkstra：地圖只有 77 格，每次都從頭算就好 */
+int is_injured(const GameState *g, int unit)
+{
+    const Unit *u = &g->units[unit];
+    if (faction_of(g, unit) == FAC_DWARF)
+        return 0; /* 頑強 */
+    return u->hp * 2 < stats_of(u)->max_hp;
+}
+
+int move_budget(const GameState *g, int unit)
+{
+    const Unit *u = &g->units[unit];
+    int mv = stats_of(u)->move + u->move_bonus - (is_injured(g, unit) ? 1 : 0);
+    if (g->counter && mv > COUNTER_MOVE)
+        mv = COUNTER_MOVE; /* 反擊時移動有上限 */
+    return mv < 0 ? 0 : mv;
+}
+
+/* Dijkstra：地圖只有 117 格，每次都從頭算就好 */
 int move_cost(const GameState *g, int unit, int tx, int ty)
 {
     if (!valid_unit_id(unit) || !in_bounds(tx, ty))
@@ -219,10 +336,23 @@ int move_cost(const GameState *g, int unit, int tx, int ty)
     }
 }
 
+int attack_limit(const GameState *g, int unit)
+{
+    return faction_of(g, unit) == FAC_DWARF ? 2 : 1; /* 連擊 */
+}
+
 int can_activate_any(const GameState *g, int seat)
 {
     for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
         if (unit_alive(&g->units[i]) && !g->units[i].done)
+            return 1;
+    return 0;
+}
+
+int can_counter_any(const GameState *g, int seat)
+{
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+        if (unit_alive(&g->units[i]) && g->units[i].done && !g->units[i].countered)
             return 1;
     return 0;
 }
@@ -244,6 +374,8 @@ int timeout_unit(const GameState *g)
 {
     if (g->active_unit != -1)
         return g->active_unit;
+    if (g->counter)
+        return -1;
     int seat = g->turn_seat;
     for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
         if (unit_alive(&g->units[i]) && !g->units[i].done)
@@ -257,30 +389,101 @@ int objective_owner(const GameState *g, int i)
     for (int u = 0; u < NUM_UNITS; u++) {
         const Unit *un = &g->units[u];
         if (unit_alive(un) && distance(un->x, un->y, g->map.obj_x[i], g->map.obj_y[i]) <= 1)
-            count[un->owner_seat]++;
+            count[un->owner_seat] += stats_of(un)->ctrl; /* 控制值 */
     }
     return count[0] > count[1] ? 0 : count[1] > count[0] ? 1 : -1;
+}
+
+/* 有沒有 passive 能力的友軍（seat 一方、不含 except）在 (x,y) 的 range 以內 */
+static int ally_with_passive_near(const GameState *g, int seat, int passive, int x, int y, int range, int except)
+{
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
+        const Unit *u = &g->units[i];
+        if (i != except && unit_alive(u) && (stats_of(u)->passive & passive) && distance(u->x, u->y, x, y) <= range)
+            return 1;
+    }
+    return 0;
 }
 
 int attack_need(const GameState *g, int attacker, int target, AttackKind kind)
 {
     const Unit *a = &g->units[attacker];
     const Unit *t = &g->units[target];
-    const UnitStats *s = &UNIT_STATS[a->type];
+    const UnitStats *s = stats_of(a);
     int need = kind == ATK_SHOOT ? s->shoot_need + distance(a->x, a->y, t->x, t->y) / 2 : s->melee_need;
+    if (is_injured(g, attacker))
+        need += 2;
+    if (ally_with_passive_near(g, t->owner_seat, PA_STENCH, a->x, a->y, 2, -1))
+        need += 2; /* 腐臭 */
+    need += a->buff_need; /* 號令 */
+    if (kind == ATK_SHOOT && (s->passive & PA_VOLLEY) && g->active_unit == attacker && g->shots >= 1)
+        need -= 2; /* 齊射 */
     return need > DICE_SIDES ? DICE_SIDES : need < 2 ? 2 : need;
 }
 
 int attack_mode(const GameState *g, int attacker, int target, AttackKind kind)
 {
-    (void)attacker;
+    const Unit *a = &g->units[attacker];
     const Unit *t = &g->units[target];
     int mode = 0;
     if (t->marked)
         mode++; /* 標記：優勢 */
-    if (kind == ATK_SHOOT && tile_is_cover(g, t->x, t->y))
-        mode--; /* 掩體：劣勢（近戰不受影響） */
-    return mode;
+    if (kind == ATK_SHOOT) {
+        int cover = tile_is_cover(g, t->x, t->y) && !(stats_of(a)->passive & PA_PIERCE);
+        int shield = ally_with_passive_near(g, t->owner_seat, PA_SHIELDWALL, t->x, t->y, 1, target);
+        if (cover || shield)
+            mode--; /* 掩體或盾牆：劣勢（兩個都有也只算一次） */
+    }
+    return mode > 1 ? 1 : mode < -1 ? -1 : mode;
+}
+
+int final_damage(const GameState *g, int attacker, int target, AttackKind kind, int rolled)
+{
+    const Unit *a = &g->units[attacker];
+    const Unit *t = &g->units[target];
+    int d = rolled;
+    if (kind == ATK_SHOOT && g->aimed && g->active_unit == attacker)
+        d *= 2; /* 瞄準 */
+    if (kind == ATK_MELEE && faction_of(g, attacker) == FAC_GREENSKIN && g->moved && g->active_unit == attacker)
+        d += 2; /* 綠皮衝鋒 */
+    if ((stats_of(a)->passive & PA_EXECUTE) && t->infected)
+        d += 2; /* 處決 */
+    d += a->buff_dmg; /* 刻印 */
+    if (faction_of(g, target) == FAC_PLAGUE && d >= 3)
+        d -= 1; /* 腐皮 */
+    return d;
+}
+
+int cleave_target(const GameState *g, int attacker, int target)
+{
+    if (!(stats_of(&g->units[attacker])->passive & PA_CLEAVE))
+        return -1;
+    const Unit *t = &g->units[target];
+    int seat = t->owner_seat;
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
+        const Unit *u = &g->units[i];
+        if (i != target && unit_alive(u) && distance(u->x, u->y, t->x, t->y) == 1)
+            return i;
+    }
+    return -1;
+}
+
+int drain_heal_target(const GameState *g, int unit)
+{
+    const Unit *me = &g->units[unit];
+    int best = unit, best_missing = stats_of(me)->max_hp - me->hp;
+    int seat = me->owner_seat;
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
+        const Unit *u = &g->units[i];
+        if (i == unit || !unit_alive(u) || distance(u->x, u->y, me->x, me->y) != 1)
+            continue;
+        int missing = stats_of(u)->max_hp - u->hp;
+        if (missing > best_missing) {
+            best = i;
+            best_missing = missing;
+        }
+    }
+    return best;
 }
 
 void round_scores(const GameState *g, int score[NUM_SEATS])
@@ -306,7 +509,10 @@ ErrCode validate_activate(const GameState *g, int seat, int unit)
         return E_BAD_STATE;
     if (!valid_unit_id(unit) || seat_of_unit(unit) != seat || !unit_alive(&g->units[unit]))
         return E_BAD_TARGET;
-    if (g->units[unit].done)
+    const Unit *u = &g->units[unit];
+    if (g->counter)
+        return u->done && !u->countered ? OK : E_ALREADY_DONE; /* 反擊：選已行動、這回合還沒反擊過的 */
+    if (u->done)
         return E_ALREADY_DONE;
     return OK;
 }
@@ -340,7 +546,6 @@ static int unit_dist(const GameState *g, int a, int b)
     return distance(g->units[a].x, g->units[a].y, g->units[b].x, g->units[b].y);
 }
 
-/* 走到 (x,y)，最多花 budget；回傳錯誤代碼 */
 static ErrCode check_path(const GameState *g, int unit, int x, int y, int budget)
 {
     if (!in_bounds(x, y))
@@ -360,7 +565,7 @@ ErrCode validate_move(const GameState *g, int seat, int unit, int x, int y)
         return e;
     if (g->aimed)
         return E_BAD_STATE; /* 瞄準之後不能移動 */
-    return check_path(g, unit, x, y, UNIT_STATS[g->units[unit].type].move);
+    return check_path(g, unit, x, y, move_budget(g, unit));
 }
 
 ErrCode validate_shoot(const GameState *g, int seat, int unit, int target)
@@ -368,9 +573,12 @@ ErrCode validate_shoot(const GameState *g, int seat, int unit, int target)
     ErrCode e = check_active(g, seat, unit, 1);
     if (e != OK)
         return e;
+    const UnitStats *s = stats_of(&g->units[unit]);
+    if (s->range <= 0 || g->shots >= attack_limit(g, unit))
+        return E_BAD_STATE;
     if (!is_enemy(g, seat, target))
         return E_BAD_TARGET;
-    if (unit_dist(g, unit, target) > UNIT_STATS[g->units[unit].type].range)
+    if (unit_dist(g, unit, target) > s->range)
         return E_OUT_OF_RANGE;
     return OK;
 }
@@ -380,6 +588,8 @@ ErrCode validate_melee(const GameState *g, int seat, int unit, int target)
     ErrCode e = check_active(g, seat, unit, 1);
     if (e != OK)
         return e;
+    if (stats_of(&g->units[unit])->melee_need <= 0 || g->melees >= attack_limit(g, unit))
+        return E_BAD_STATE;
     if (!is_enemy(g, seat, target))
         return E_BAD_TARGET;
     if (unit_dist(g, unit, target) != 1)
@@ -392,7 +602,7 @@ ErrCode validate_charge(const GameState *g, int seat, int unit, int target, int 
     ErrCode e = check_active(g, seat, unit, AP_PER_ACTIVATION);
     if (e != OK)
         return e;
-    if (g->units[unit].type != UNIT_ASSAULT || g->moved)
+    if (stats_of(&g->units[unit])->skill != SK_CHARGE || g->moved || g->melees >= attack_limit(g, unit))
         return E_BAD_STATE;
     if (!is_enemy(g, seat, target))
         return E_BAD_TARGET;
@@ -402,7 +612,7 @@ ErrCode validate_charge(const GameState *g, int seat, int unit, int target, int 
     const Unit *u = &g->units[unit];
     if (u->x == x && u->y == y)
         return OK; /* 已經貼著目標：原地衝鋒 */
-    return check_path(g, unit, x, y, UNIT_STATS[UNIT_ASSAULT].move + CHARGE_EXTRA_MOVE);
+    return check_path(g, unit, x, y, move_budget(g, unit) + CHARGE_EXTRA_MOVE);
 }
 
 ErrCode validate_aim(const GameState *g, int seat, int unit)
@@ -410,7 +620,7 @@ ErrCode validate_aim(const GameState *g, int seat, int unit)
     ErrCode e = check_active(g, seat, unit, AP_PER_ACTIVATION); /* 瞄準完還要能射 */
     if (e != OK)
         return e;
-    if (g->units[unit].type != UNIT_SNIPER || g->moved || g->aimed)
+    if (stats_of(&g->units[unit])->skill != SK_AIM || g->moved || g->aimed || g->shots > 0)
         return E_BAD_STATE;
     return OK;
 }
@@ -420,14 +630,15 @@ ErrCode validate_heal(const GameState *g, int seat, int unit, int target)
     ErrCode e = check_active(g, seat, unit, 1);
     if (e != OK)
         return e;
-    if (g->units[unit].type != UNIT_MEDIC)
+    if (stats_of(&g->units[unit])->skill != SK_HEAL)
         return E_BAD_STATE;
     if (!is_ally(g, seat, target) || target == unit)
         return E_BAD_TARGET;
     if (unit_dist(g, unit, target) != 1)
         return E_OUT_OF_RANGE;
-    if (g->units[target].hp >= UNIT_STATS[g->units[target].type].max_hp)
-        return E_BAD_TARGET; /* 滿血 */
+    const Unit *t = &g->units[target];
+    if (t->hp >= stats_of(t)->max_hp && !t->infected)
+        return E_BAD_TARGET; /* 滿血又沒感染 */
     return OK;
 }
 
@@ -436,13 +647,48 @@ ErrCode validate_mark(const GameState *g, int seat, int unit, int target)
     ErrCode e = check_active(g, seat, unit, 1);
     if (e != OK)
         return e;
-    if (g->units[unit].type != UNIT_SCOUT)
+    const UnitStats *s = stats_of(&g->units[unit]);
+    if (s->skill != SK_MARK)
         return E_BAD_STATE;
     if (!is_enemy(g, seat, target) || g->units[target].marked)
         return E_BAD_TARGET;
-    if (unit_dist(g, unit, target) > UNIT_STATS[UNIT_SCOUT].range)
+    if (unit_dist(g, unit, target) > s->range)
         return E_OUT_OF_RANGE;
     return OK;
+}
+
+ErrCode validate_skill(const GameState *g, int seat, int unit, int target)
+{
+    ErrCode e = check_active(g, seat, unit, 1);
+    if (e != OK)
+        return e;
+    const Unit *u = &g->units[unit];
+    const UnitStats *s = stats_of(u);
+    switch (s->skill) {
+    case SK_COMMAND:
+    case SK_ENGRAVE:
+        if (!is_ally(g, seat, target) || target == unit)
+            return E_BAD_TARGET;
+        return unit_dist(g, unit, target) == 1 ? OK : E_OUT_OF_RANGE;
+    case SK_WARCRY:
+    case SK_FRENZY:
+        return u->skill_used ? E_ALREADY_DONE : OK;
+    case SK_EXPLODE:
+        return OK;
+    case SK_SPREAD:
+        if (u->skill_used)
+            return E_ALREADY_DONE;
+        for (int i = 0; i < NUM_UNITS; i++)
+            if (is_enemy(g, seat, i) && !g->units[i].infected && unit_dist(g, unit, i) <= 2)
+                return OK;
+        return E_BAD_TARGET; /* 附近沒有可以感染的敵人 */
+    case SK_DRAIN:
+        if (!is_enemy(g, seat, target) || !g->units[target].infected)
+            return E_BAD_TARGET;
+        return unit_dist(g, unit, target) <= s->range ? OK : E_OUT_OF_RANGE;
+    default:
+        return E_BAD_STATE; /* 王國的技能用各自的指令 */
+    }
 }
 
 ErrCode validate_end(const GameState *g, int seat, int unit)
@@ -450,19 +696,46 @@ ErrCode validate_end(const GameState *g, int seat, int unit)
     return check_active(g, seat, unit, 0);
 }
 
+ErrCode validate_pass(const GameState *g, int seat)
+{
+    if (g->over)
+        return E_BAD_STATE;
+    if (g->turn_seat != seat)
+        return E_NOT_YOUR_TURN;
+    if (!g->counter || g->active_unit != -1)
+        return E_BAD_STATE;
+    return OK;
+}
+
 /* ---- 套用事件 ---- */
 
-/* 結束目前的啟動並決定下一個輪到誰：優先換對方，對方沒有可啟動的就同一方繼續 */
+/* 決定下一個輪到誰：
+ *   對方還有隊員沒動 → 換對方
+ *   對方都動完了、我方還有 → 對方有能反擊的隊員就給對方一次反擊機會，不然我方繼續
+ *   雙方都動完 → 回合結束（由 server 送 EV_ROUND） */
+static void next_turn(GameState *g)
+{
+    int cur = g->turn_seat, other = 1 - cur;
+    g->counter = 0;
+    if (can_activate_any(g, other)) {
+        g->turn_seat = other;
+    } else if (can_activate_any(g, cur) && can_counter_any(g, other)) {
+        g->turn_seat = other;
+        g->counter = 1;
+    }
+}
+
 static void finish_activation(GameState *g)
 {
-    g->units[g->active_unit].done = 1;
+    Unit *u = &g->units[g->active_unit];
+    if (!g->counter)
+        u->done = 1;
     g->active_unit = -1;
     g->ap = 0;
     g->moved = 0;
     g->aimed = 0;
-    int other = 1 - g->turn_seat;
-    if (can_activate_any(g, other))
-        g->turn_seat = other;
+    g->shots = g->melees = 0;
+    next_turn(g);
 }
 
 static void spend_ap(GameState *g)
@@ -472,15 +745,116 @@ static void spend_ap(GameState *g)
         finish_activation(g);
 }
 
+static void hurt(Unit *u, int dmg)
+{
+    u->hp -= dmg;
+}
+
+static void heal(Unit *u, int amount)
+{
+    int max = UNIT_STATS[u->type].max_hp;
+    u->hp = u->hp + amount > max ? max : u->hp + amount;
+}
+
+/* 攻擊結果（ATTACK 與 CHARGE 共用）：扣血、感染、膿皮、波及、用掉加成、怒氣 */
+static void resolve_attack(GameState *g, const Event *ev, AttackKind kind)
+{
+    Unit *a = &g->units[ev->unit];
+    Unit *t = &g->units[ev->target];
+    if (ev->hit) {
+        hurt(t, ev->dmg);
+        if (ev->dmg > 0 && g->faction[a->owner_seat] == FAC_PLAGUE && unit_alive(t))
+            t->infected = 1; /* 感染 */
+    }
+    if (kind == ATK_MELEE && (stats_of(t)->passive & PA_PUSSKIN) && unit_alive(a))
+        a->infected = 1; /* 膿皮 */
+    if (ev->splash >= 0)
+        hurt(&g->units[ev->splash], 1); /* 狂斧 */
+    a->buff_need = 0;
+    a->buff_dmg = 0;
+    if (g->faction[a->owner_seat] == FAC_GREENSKIN)
+        g->rage[a->owner_seat] = ev->rage;
+    if (kind == ATK_SHOOT) {
+        g->shots++;
+        g->aimed = 0; /* 瞄準只加倍下一發 */
+    } else {
+        g->melees++;
+    }
+}
+
+static void apply_skill(GameState *g, const Event *ev)
+{
+    Unit *u = &g->units[ev->unit];
+    int seat = u->owner_seat;
+    switch (stats_of(u)->skill) {
+    case SK_COMMAND:
+        g->units[ev->target].buff_need = -2;
+        break;
+    case SK_ENGRAVE:
+        g->units[ev->target].buff_dmg = 3;
+        break;
+    case SK_WARCRY:
+        u->skill_used = 1;
+        for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+            if (unit_alive(&g->units[i]) && distance(g->units[i].x, g->units[i].y, u->x, u->y) <= 2)
+                g->units[i].move_bonus = 1;
+        break;
+    case SK_EXPLODE:
+        for (int i = 0; i < NUM_UNITS; i++) {
+            Unit *v = &g->units[i];
+            if (i == ev->unit || !unit_alive(v) || chebyshev(v->x, v->y, u->x, u->y) > 1)
+                continue;
+            int d = ev->amount;
+            if (g->faction[v->owner_seat] == FAC_PLAGUE && d >= 3)
+                d -= 1; /* 腐皮 */
+            hurt(v, d);
+        }
+        u->hp = 0;
+        finish_activation(g); /* 自己炸掉了，這次啟動直接結束 */
+        return;
+    case SK_FRENZY:
+        u->skill_used = 1;
+        g->rage[seat] = ev->rage;
+        break;
+    case SK_SPREAD:
+        u->skill_used = 1;
+        for (int i = 0; i < NUM_UNITS; i++) {
+            Unit *v = &g->units[i];
+            if (seat_of_unit(i) != seat && unit_alive(v) && distance(v->x, v->y, u->x, u->y) <= 2)
+                v->infected = 1;
+        }
+        break;
+    case SK_DRAIN:
+        hurt(&g->units[ev->target], ev->amount);
+        heal(&g->units[ev->aux], ev->amount);
+        break;
+    default:
+        break;
+    }
+    spend_ap(g);
+}
+
 void apply_event(GameState *g, const Event *ev)
 {
     switch (ev->type) {
-    case EV_ACTIVATE:
+    case EV_ACTIVATE: {
+        Unit *u = &g->units[ev->unit];
         g->active_unit = ev->unit;
-        g->ap = AP_PER_ACTIVATION;
+        g->ap = g->counter ? 1 : AP_PER_ACTIVATION;
         g->moved = 0;
         g->aimed = 0;
+        g->shots = g->melees = 0;
+        if (g->counter)
+            u->countered = 1;
+        if (stats_of(u)->passive & PA_REGEN)
+            heal(u, 2); /* 再生 */
+        if (u->infected) {
+            hurt(u, 1); /* 感染 */
+            if (u->hp <= 0)
+                finish_activation(g); /* 撐不住，這次啟動直接結束 */
+        }
         break;
+    }
     case EV_MOVE:
         g->units[ev->unit].x = ev->x;
         g->units[ev->unit].y = ev->y;
@@ -488,25 +862,21 @@ void apply_event(GameState *g, const Event *ev)
         spend_ap(g);
         break;
     case EV_ATTACK:
-        if (ev->hit)
-            g->units[ev->target].hp -= ev->dmg;
-        if (ev->kind == ATK_SHOOT)
-            g->aimed = 0; /* 瞄準只加倍下一發 */
+        resolve_attack(g, ev, ev->kind);
         spend_ap(g);
         break;
     case EV_CHARGE:
         g->units[ev->unit].x = ev->x;
         g->units[ev->unit].y = ev->y;
         g->moved = 1;
-        if (ev->hit)
-            g->units[ev->target].hp -= ev->dmg;
+        resolve_attack(g, ev, ATK_MELEE);
         g->ap = 1; /* 衝鋒用掉整次啟動 */
         spend_ap(g);
         break;
     case EV_HEAL: {
         Unit *t = &g->units[ev->target];
-        int max = UNIT_STATS[t->type].max_hp;
-        t->hp = t->hp + ev->amount > max ? max : t->hp + ev->amount;
+        heal(t, ev->amount);
+        t->infected = 0; /* 治療也會解除感染 */
         spend_ap(g);
         break;
     }
@@ -518,8 +888,15 @@ void apply_event(GameState *g, const Event *ev)
         g->units[ev->target].marked = 1;
         spend_ap(g);
         break;
+    case EV_SKILL:
+        apply_skill(g, ev);
+        break;
     case EV_END_ACT:
         finish_activation(g);
+        break;
+    case EV_PASS:
+        g->counter = 0;
+        g->turn_seat = 1 - g->turn_seat; /* 交回還有隊員沒動的一方 */
         break;
     case EV_TIMEOUT:
         g->active_unit = ev->unit; /* 還沒選人時，等於這名隊員啟動後馬上結束 */
@@ -531,12 +908,20 @@ void apply_event(GameState *g, const Event *ev)
         g->round = ev->round + 1;
         g->turn_seat = 0;
         g->active_unit = -1;
+        g->counter = 0;
         g->ap = 0;
         g->moved = 0;
         g->aimed = 0;
+        g->shots = g->melees = 0;
         for (int i = 0; i < NUM_UNITS; i++) {
-            g->units[i].done = 0;
-            g->units[i].marked = 0; /* 標記到回合結束 */
+            Unit *u = &g->units[i];
+            u->done = 0;
+            u->marked = 0;
+            u->countered = 0;
+            u->move_bonus = 0;
+            u->skill_used = 0;
+            u->buff_need = 0;
+            u->buff_dmg = 0;
         }
         break;
     case EV_GAME_OVER:
@@ -544,6 +929,7 @@ void apply_event(GameState *g, const Event *ev)
         g->winner_seat = ev->winner_seat;
         g->active_unit = -1;
         g->ap = 0;
+        g->counter = 0;
         break;
     }
     g->last_seq = ev->seq;

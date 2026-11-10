@@ -213,6 +213,7 @@ static void do_create(Lobby *L, Client *c, int vs_ai)
         r->ai_seat = 1;
         r->ready[1] = 1; /* bot 一直都是準備好的 */
         r->ai_seed = (unsigned)time(NULL) ^ (unsigned)c->id * 2246822519u;
+        r->faction[1] = (Faction)(rand_r(&r->ai_seed) % FACTION_COUNT); /* bot 隨機挑一個陣營 */
     }
 
     pthread_mutex_lock(&L->mu);
@@ -230,6 +231,8 @@ static void do_create(Lobby *L, Client *c, int vs_ai)
         strcpy(pj.name, AI_NAME);
         send_srv(c, &pj);
     }
+    for (int s = 0; s < NUM_SEATS; s++)
+        send_srv(c, &(SrvMsg){.type = SM_FACTION, .seat = s, .faction = r->faction[s]});
 }
 
 static void do_join(Lobby *L, Client *c, int room_id)
@@ -268,6 +271,8 @@ static void do_join(Lobby *L, Client *c, int room_id)
         strcpy(pj.name, other->name);
         send_srv(c, &pj);
     }
+    for (int s = 0; s < NUM_SEATS; s++)
+        send_srv(c, &(SrvMsg){.type = SM_FACTION, .seat = s, .faction = r->faction[s]});
     pthread_mutex_unlock(&r->mu);
     pthread_mutex_unlock(&L->mu);
     LOG("%s 加入房間 %d（席位 %d）", c->name, room_id, seat);
@@ -289,7 +294,7 @@ static void do_ready(Client *c, Lobby *L)
     r->ready[c->seat] = 1;
     if (seat_taken(r, 0) && seat_taken(r, 1) && r->ready[0] && r->ready[1]) {
         r->dice_seed = (unsigned)time(NULL) ^ ((unsigned)r->id * 2654435761u);
-        match_start(&r->match, &L->map, roll_rand_r, &r->dice_seed);
+        match_start(&r->match, &L->map, r->faction[0], r->faction[1], roll_rand_r, &r->dice_seed);
         r->state = ROOM_PLAYING;
         reset_turn_timer(L, r);
         for (int s = 0; s < NUM_SEATS; s++) {
@@ -302,6 +307,28 @@ static void do_ready(Client *c, Lobby *L)
             r->seats[1] ? r->seats[1]->name : AI_NAME);
     }
     pthread_mutex_unlock(&r->mu);
+}
+
+/* 房間等待時選陣營；選了之後通知房裡的人 */
+static void do_pick(Client *c, Faction f)
+{
+    Room *r = c->room;
+    if (!r) {
+        client_send_err(c, E_BAD_STATE, "not_in_room");
+        return;
+    }
+    pthread_mutex_lock(&r->mu);
+    if (r->state != ROOM_WAITING) {
+        pthread_mutex_unlock(&r->mu);
+        client_send_err(c, E_BAD_STATE, "not_waiting");
+        return;
+    }
+    r->faction[c->seat] = f;
+    for (int s = 0; s < NUM_SEATS; s++)
+        if (r->seats[s])
+            send_srv(r->seats[s], &(SrvMsg){.type = SM_FACTION, .seat = c->seat, .faction = f});
+    pthread_mutex_unlock(&r->mu);
+    LOG("%s 選了 %s", c->name, FACTIONS[f].label);
 }
 
 static void do_sync(Lobby *L, Client *c)
@@ -538,6 +565,9 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
     case CMD_READY:
         do_ready(c, L);
         break;
+    case CMD_PICK_FACTION:
+        do_pick(c, (Faction)cmd.faction);
+        break;
     case CMD_SYNC:
         do_sync(L, c);
         break;
@@ -555,7 +585,9 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
     case CMD_AIM:
     case CMD_HEAL:
     case CMD_MARK:
+    case CMD_SKILL:
     case CMD_END_ACTIVATION:
+    case CMD_PASS:
         do_game(L, c, &cmd);
         break;
     case CMD_PING:

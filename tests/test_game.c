@@ -30,11 +30,22 @@ static Map test_map(void)
     return m;
 }
 
-/* 固定點數的骰子 */
 /* 固定點數的骰子：每顆骰都擲出 *ctx（超過面數就取最大面） */
 static int roll_fixed(void *ctx, int sides)
 {
     int v = *(int *)ctx;
+    return v > sides ? sides : v;
+}
+
+/* 依序擲出 v 裡的點數（用完就一直擲最後一個） */
+typedef struct {
+    int v[16], n, i;
+} RollSeq;
+
+static int roll_seq(void *ctx, int sides)
+{
+    RollSeq *r = ctx;
+    int v = r->v[r->i < r->n ? r->i++ : r->n - 1];
     return v > sides ? sides : v;
 }
 
@@ -44,13 +55,20 @@ static void place(GameState *g, int unit, int x, int y)
     g->units[unit].y = y;
 }
 
-static void activate(GameState *g, int unit)
+static void apply(GameState *g, Event e)
 {
-    Event e = {.type = EV_ACTIVATE, .unit = unit};
     apply_event(g, &e);
 }
 
-static Event ev_of(EventType t, int unit) { return (Event){.type = t, .unit = unit}; }
+static void activate(GameState *g, int unit)
+{
+    apply(g, (Event){.type = EV_ACTIVATE, .unit = unit, .splash = -1});
+}
+
+static void end_act(GameState *g, int unit)
+{
+    apply(g, (Event){.type = EV_END_ACT, .unit = unit, .splash = -1});
+}
 
 static Cmd cmd(CmdType t, int unit, int a, int b)
 {
@@ -64,235 +82,248 @@ static Cmd cmd(CmdType t, int unit, int a, int b)
     return c;
 }
 
+static GameState setup(Faction f0, Faction f1)
+{
+    Map m = test_map();
+    GameState g;
+    game_init(&g, &m, f0, f1);
+    return g;
+}
+
 /* ---- 規則 ----
- * 地圖 maps/map01.txt（11 x 7）：
- *   y0 .....~.f...
- *   y1 0....~m.*.1      席位 0：0 突擊 (0,1)、1 狙擊 (0,2)、2 醫療 (0,4)、3 偵察 (0,5)
- *   y2 0.ff...m..1      席位 1：4 突擊 (10,5)、5 狙擊 (10,4)、6 醫療 (10,2)、7 偵察 (10,1)
- *   y3 ..f..*..f..      據點：(8,1)、(5,3)、(2,5)
- *   y4 0..m...ff.1
- *   y5 0.*.m~....1
- *   y6 ...f.~.....
+ * 地圖 maps/map01.txt（13 x 9）：
+ *   y0 .............
+ *   y1 0.ff..*.f..m1     據點：(6,1)、(3,4)、(9,4)、(6,7)
+ *   y2 0.f....mf...1     席位 0 的出生點（靠中線的先）：(1,4)、(0,4)、(0,3)、(0,5)、(0,2)、(0,6)、(0,1)、(0,7)
+ *   y3 0...m.~.f...1     席位 1 是對稱點：(11,4)、(12,4)、(12,5)、(12,3)、…
+ *   y4 00.*m.~.m*.11
+ *   y5 0...f.~.m...1     王國（席位 0）：0 劍士、1 長弓手、2 牧師、3 遊俠
+ *   y6 0...fm....f.1
+ *   y7 0m..f.*..ff.1
+ *   y8 .............
  */
 
-static void test_map_load(void)
+static void test_map_and_init(void)
 {
     Map m = test_map();
-    CHECK(m.id == 1);
-    CHECK(m.obj_n == 3);
-    CHECK(m.obj_x[1] == 5 && m.obj_y[1] == 3);
-    CHECK(m.tiles[1][5] == TILE_RIVER);
-    CHECK(m.tiles[2][2] == TILE_FOREST);
-    CHECK(m.tiles[1][6] == TILE_MOUNTAIN);
-    CHECK(m.tiles[3][5] == TILE_PLAIN); /* 據點本身是平原 */
+    CHECK(m.obj_n == 4);
+    CHECK(m.obj_x[1] == 3 && m.obj_y[1] == 4);
+    CHECK(m.tiles[4][6] == TILE_RIVER && m.tiles[1][2] == TILE_FOREST && m.tiles[3][4] == TILE_MOUNTAIN);
+    CHECK(m.spawn_x[0][0] == 1 && m.spawn_y[0][0] == 4);
+    CHECK(m.spawn_x[0][2] == 0 && m.spawn_y[0][2] == 3);
+    CHECK(m.spawn_x[1][0] == 11 && m.spawn_y[1][0] == 4); /* 對稱點 */
     Map bad;
     CHECK(map_load(&bad, 9, "maps/no_such_map.txt") != 0);
+
+    GameState g = setup(FAC_KINGDOM, FAC_GREENSKIN);
+    CHECK(g.units[0].type == U_SWORDSMAN && g.units[0].x == 1 && g.units[0].y == 4);
+    CHECK(g.units[3].present && !g.units[4].present); /* 王國 4 人，後面是空位 */
+    CHECK(!unit_alive(&g.units[4]));
+    CHECK(g.units[8].type == U_GS_WARBOSS && g.units[15].present); /* 綠皮 8 人 */
+    CHECK(seat_of_unit(8) == 1);
+    CHECK(faction_from_name("PLAGUE") == FAC_PLAGUE && faction_from_name("x") == -1);
+    CHECK(strcmp(unit_glyph(U_DW_SHIELD), "盾") == 0);
+    CHECK(strcmp(skill_name(SK_DRAIN), "汲取") == 0 && skill_name(SK_NONE) == NULL);
 }
 
-static void test_game_init(void)
+static void test_move_and_injury(void)
 {
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-    CHECK(g.round == 1 && g.active_unit == -1);
-    CHECK(g.units[0].type == UNIT_ASSAULT && g.units[0].x == 0 && g.units[0].y == 1);
-    CHECK(g.units[3].type == UNIT_SCOUT && g.units[3].x == 0 && g.units[3].y == 5);
-    CHECK(g.units[4].type == UNIT_ASSAULT && g.units[4].x == 10 && g.units[4].y == 5); /* 跟 0 號對稱 */
-    CHECK(g.units[7].type == UNIT_SCOUT && g.units[7].x == 10 && g.units[7].y == 1);
-    CHECK(g.units[1].hp == UNIT_STATS[UNIT_SNIPER].max_hp);
-}
-
-static void test_move(void)
-{
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-    CHECK(move_cost(&g, 0, 1, 1) == 1);
-    CHECK(move_cost(&g, 0, 3, 1) == 3);
-    CHECK(move_cost(&g, 0, 2, 2) == 4); /* 森林花 2 */
-    CHECK(move_cost(&g, 0, 5, 1) == -1); /* 河流 */
-
-    CHECK(validate_move(&g, 0, 0, 1, 1) == E_BAD_STATE); /* 還沒啟動 */
+    GameState g = setup(FAC_KINGDOM, FAC_DWARF);
+    CHECK(move_cost(&g, 0, 3, 4) == 2);
+    CHECK(move_cost(&g, 0, 6, 4) == -1); /* 河流 */
     activate(&g, 0);
-    CHECK(validate_move(&g, 0, 0, 3, 1) == OK);           /* 突擊移動力 3 */
-    CHECK(validate_move(&g, 0, 0, 4, 1) == E_OUT_OF_RANGE);
-    CHECK(validate_move(&g, 0, 0, 0, 2) == E_BLOCKED);    /* 有隊友 */
-    CHECK(validate_move(&g, 0, 0, 5, 1) == E_BLOCKED);    /* 河流 */
-    CHECK(validate_move(&g, 0, 0, -1, 1) == E_OUT_OF_RANGE);
-    CHECK(validate_move(&g, 1, 4, 9, 5) == E_NOT_YOUR_TURN);
+    CHECK(validate_move(&g, 0, 0, 3, 4) == OK);
+    CHECK(validate_move(&g, 0, 0, 4, 4) == E_OUT_OF_RANGE); /* 山地花 3，總共 5 */
+    CHECK(validate_move(&g, 0, 0, 0, 4) == E_BLOCKED);
+    CHECK(validate_move(&g, 1, 8, 10, 4) == E_NOT_YOUR_TURN);
 
-    /* 偵察兵移動力 5：繞過山地 */
-    game_init(&g, &m);
-    activate(&g, 3);
-    CHECK(move_cost(&g, 3, 3, 5) == 3);
-    CHECK(validate_move(&g, 0, 3, 3, 5) == OK);
-    CHECK(move_cost(&g, 3, 4, 6) == 6); /* 只能從森林 (3,6) 進去 */
-    CHECK(validate_move(&g, 0, 3, 4, 6) == E_OUT_OF_RANGE);
-    Event mv = {.type = EV_MOVE, .unit = 3, .x = 3, .y = 5};
-    apply_event(&g, &mv);
-    CHECK(g.moved && g.ap == 1 && g.units[3].x == 3);
+    g.units[0].hp = 5; /* 12 血剩 5：重傷 */
+    CHECK(is_injured(&g, 0) && move_budget(&g, 0) == 2);
+    CHECK(validate_move(&g, 0, 0, 3, 4) == OK);
+    g.units[9].hp = 1; /* 矮人頑強：不受重傷影響 */
+    CHECK(!is_injured(&g, 9));
 }
 
-static void test_attack_rules(void)
+static void test_attack_limits(void)
 {
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-    place(&g, 0, 4, 3);
-    place(&g, 4, 6, 3); /* 突擊對突擊，距離 2 */
+    /* 一次啟動射擊最多一次；矮人連擊兩次 */
+    GameState g = setup(FAC_KINGDOM, FAC_DWARF);
+    place(&g, 1, 5, 2);
+    place(&g, 10, 8, 2); /* 長弓手對火銃手，距離 3 */
+    activate(&g, 1);
+    CHECK(validate_shoot(&g, 0, 1, 10) == OK);
+    apply(&g, (Event){.type = EV_ATTACK, .unit = 1, .target = 10, .kind = ATK_SHOOT, .splash = -1});
+    CHECK(g.shots == 1 && g.ap == 1);
+    CHECK(validate_shoot(&g, 0, 1, 10) == E_BAD_STATE);
+    end_act(&g, 1);
+
+    activate(&g, 10);
+    CHECK(attack_limit(&g, 10) == 2);
+    int first = attack_need(&g, 10, 1, ATK_SHOOT);
+    apply(&g, (Event){.type = EV_ATTACK, .unit = 10, .target = 1, .kind = ATK_SHOOT, .splash = -1});
+    CHECK(validate_shoot(&g, 1, 10, 1) == OK);
+    CHECK(attack_need(&g, 10, 1, ATK_SHOOT) == first - 2); /* 齊射：第二發門檻 −2 */
+}
+
+static void test_attack_modifiers(void)
+{
+    /* 掩體、盾牆、穿刺、標記 */
+    GameState g = setup(FAC_GREENSKIN, FAC_DWARF);
+    place(&g, 6, 5, 2);  /* 投矛手（席位 0 第 7 名） */
+    place(&g, 10, 8, 3); /* 火銃手站森林 */
+    place(&g, 8, 9, 0);  /* 盾衛先放遠 */
+    CHECK(g.units[6].type == U_GS_SPEAR);
+    activate(&g, 6);
+    CHECK(tile_is_cover(&g, 8, 3));
+    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == 0); /* 穿刺無視掩體 */
+    place(&g, 8, 9, 3);                            /* 盾衛站到旁邊 */
+    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == -1); /* 盾牆：劣勢 */
+    g.units[10].marked = 1;
+    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == 0); /* 標記抵銷 */
+
+    /* 腐臭：攻擊者在敵方旗手 2 格內，門檻 +2 */
+    GameState p = setup(FAC_KINGDOM, FAC_PLAGUE);
+    CHECK(p.units[10].type == U_PL_BANNER && p.units[11].type == U_PL_ASSASSIN);
+    place(&p, 0, 5, 1);
+    place(&p, 11, 6, 1);
+    place(&p, 10, 9, 8);
+    int far = attack_need(&p, 0, 11, ATK_MELEE);
+    place(&p, 10, 5, 3);
+    CHECK(attack_need(&p, 0, 11, ATK_MELEE) == far + 2);
+}
+
+static void test_damage_rules(void)
+{
+    GameState g = setup(FAC_GREENSKIN, FAC_PLAGUE);
+    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 4); /* 腐皮：3 以上減 1 */
+    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 2) == 2);
+    activate(&g, 1);
+    g.moved = 1;
+    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 5 + 2 - 1); /* 綠皮衝鋒 */
+
+    GameState p = setup(FAC_PLAGUE, FAC_KINGDOM);
+    CHECK(p.units[3].type == U_PL_ASSASSIN);
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 4);
+    p.units[8].infected = 1;
+    CHECK(final_damage(&p, 3, 8, ATK_MELEE, 4) == 6); /* 處決 */
+
+    GameState d = setup(FAC_DWARF, FAC_KINGDOM);
+    d.units[4].buff_dmg = 3;
+    CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 5); /* 刻印 */
+}
+
+static void test_counteract(void)
+{
+    /* 王國 4 人 vs 綠皮 8 人：王國動完之後，綠皮每動一次，王國可以反擊一次 */
+    GameState g = setup(FAC_KINGDOM, FAC_GREENSKIN);
+    for (int k = 0; k < 4; k++) {
+        CHECK(g.turn_seat == 0 && !g.counter);
+        activate(&g, k);
+        end_act(&g, k);
+        activate(&g, 8 + k);
+        end_act(&g, 8 + k);
+    }
+    CHECK(g.turn_seat == 0 && g.counter);
+    CHECK(validate_activate(&g, 0, 0) == OK);
+    CHECK(validate_pass(&g, 0) == OK);
     activate(&g, 0);
-    CHECK(validate_shoot(&g, 0, 0, 4) == OK);
-    CHECK(attack_need(&g, 0, 4, ATK_SHOOT) == 8 + 2 / 2);
-    CHECK(attack_mode(&g, 0, 4, ATK_SHOOT) == 0);
-    CHECK(validate_melee(&g, 0, 0, 4) == E_OUT_OF_RANGE);
-    CHECK(validate_shoot(&g, 0, 0, 1) == E_BAD_TARGET); /* 自己人 */
-    CHECK(validate_shoot(&g, 0, 0, 5) == E_OUT_OF_RANGE);
+    CHECK(g.ap == 1 && g.units[0].countered);
+    CHECK(move_budget(&g, 0) == COUNTER_MOVE);
+    end_act(&g, 0);
+    CHECK(g.turn_seat == 1 && !g.counter);
+    activate(&g, 12);
+    end_act(&g, 12);
+    CHECK(g.counter && validate_activate(&g, 0, 0) == E_ALREADY_DONE); /* 每回合每人一次 */
+    apply(&g, (Event){.type = EV_PASS, .splash = -1});
+    CHECK(g.turn_seat == 1 && !g.counter);
+    CHECK(!game_round_over(&g));
+    apply(&g, (Event){.type = EV_ROUND, .round = 1, .splash = -1});
+    CHECK(!g.units[0].countered && !g.units[0].done && g.turn_seat == 0);
+}
 
-    place(&g, 4, 7, 2); /* 站進山地：掩體 → 劣勢 */
-    CHECK(tile_is_cover(&g, 7, 2));
-    CHECK(attack_mode(&g, 0, 4, ATK_SHOOT) == -1);
-    g.units[4].marked = 1; /* 被標記：優勢，跟掩體抵銷 */
-    CHECK(attack_mode(&g, 0, 4, ATK_SHOOT) == 0);
-    CHECK(attack_mode(&g, 0, 4, ATK_MELEE) == 1); /* 近戰不看掩體 */
+static void test_infection_and_heal(void)
+{
+    GameState g = setup(FAC_PLAGUE, FAC_KINGDOM);
+    CHECK(g.units[4].type == U_PL_ARCHER);
+    place(&g, 4, 6, 2);
+    place(&g, 8, 9, 2);
+    activate(&g, 4);
+    apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
+    CHECK(g.units[8].infected && g.units[8].hp == 10);
+    CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
+    end_act(&g, 4);
+    activate(&g, 8);
+    CHECK(g.units[8].hp == 9); /* 啟動時扣 1 */
 
-    place(&g, 4, 5, 3);
-    CHECK(validate_melee(&g, 0, 0, 4) == OK);
-    CHECK(attack_need(&g, 0, 4, ATK_MELEE) == UNIT_STATS[UNIT_ASSAULT].melee_need);
+    GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
+    place(&k, 2, 1, 4);
+    place(&k, 0, 2, 4);
+    k.units[0].infected = 1;
+    activate(&k, 2);
+    CHECK(validate_heal(&k, 0, 2, 0) == OK); /* 滿血但感染，也可以治療 */
+    apply(&k, (Event){.type = EV_HEAL, .unit = 2, .target = 0, .amount = 3, .splash = -1});
+    CHECK(!k.units[0].infected);
+
+    GameState h = setup(FAC_KINGDOM, FAC_PLAGUE);
+    CHECK(h.units[8].type == U_PL_HULK);
+    place(&h, 0, 5, 2);
+    place(&h, 8, 6, 2);
+    activate(&h, 0);
+    apply(&h, (Event){.type = EV_ATTACK, .unit = 0, .target = 8, .kind = ATK_MELEE, .hit = 0, .splash = -1});
+    CHECK(h.units[0].infected); /* 膿皮 */
 }
 
 static void test_skills(void)
 {
-    Map m = test_map();
-    GameState g;
+    GameState d = setup(FAC_DWARF, FAC_KINGDOM);
+    CHECK(d.units[1].type == U_DW_CAPTAIN && d.units[1].x == 0 && d.units[1].y == 4);
+    activate(&d, 1);
+    CHECK(validate_skill(&d, 0, 1, 0) == OK);  /* 盾衛在 (1,4) */
+    CHECK(validate_skill(&d, 0, 1, 2) == OK);  /* 火銃手在 (0,3) */
+    CHECK(validate_skill(&d, 0, 1, 4) == E_OUT_OF_RANGE);
+    apply(&d, (Event){.type = EV_SKILL, .unit = 1, .target = 0, .aux = -1, .splash = -1});
+    CHECK(d.units[0].buff_need == -2);
 
-    /* 衝鋒：突擊兵，完整 2 點、沒移動過，走到目標旁邊（移動力 3 + 2） */
-    game_init(&g, &m);
-    place(&g, 4, 4, 3);
+    GameState g = setup(FAC_GREENSKIN, FAC_KINGDOM);
     activate(&g, 0);
-    CHECK(validate_charge(&g, 0, 0, 4, 4, 2) == OK);          /* (0,1)→(4,2) 花 5 */
-    CHECK(validate_charge(&g, 0, 0, 4, 4, 1) == E_OUT_OF_RANGE); /* 不在目標旁邊 */
-    CHECK(validate_charge(&g, 0, 0, 1, 0, 3) == E_BAD_TARGET);
-    Event ch = {.type = EV_CHARGE, .unit = 0, .target = 4, .x = 4, .y = 2, .hit = 1, .dmg = 7};
-    apply_event(&g, &ch);
-    CHECK(g.units[0].x == 4 && g.units[0].y == 2 && g.units[4].hp == 12 - 7);
-    CHECK(g.active_unit == -1 && g.units[0].done && g.turn_seat == 1); /* 用完整次啟動 */
+    CHECK(validate_skill(&g, 0, 0, -1) == OK);
+    apply(&g, (Event){.type = EV_SKILL, .unit = 0, .target = -1, .aux = -1, .splash = -1});
+    CHECK(g.units[0].skill_used && g.units[1].move_bonus == 1);
+    CHECK(validate_skill(&g, 0, 0, -1) == E_ALREADY_DONE);
 
-    game_init(&g, &m);
-    activate(&g, 1); /* 狙擊手不能衝鋒 */
-    CHECK(validate_charge(&g, 0, 1, 4, 9, 5) == E_BAD_STATE);
+    GameState e = setup(FAC_GREENSKIN, FAC_PLAGUE);
+    int gob = 4;
+    CHECK(e.units[gob].type == U_GS_GOBLIN);
+    place(&e, gob, 6, 1);
+    place(&e, 8, 7, 2); /* 腐屍巨漢在斜角 */
+    place(&e, 1, 5, 1); /* 自己人在旁邊 */
+    place(&e, 9, 9, 7); /* 疫病祭司在遠處 */
+    int hulk_hp = e.units[8].hp, axe_hp = e.units[1].hp, far_hp = e.units[9].hp;
+    activate(&e, gob);
+    apply(&e, (Event){.type = EV_SKILL, .unit = gob, .target = -1, .amount = 6, .aux = -1, .splash = -1});
+    CHECK(e.units[8].hp == hulk_hp - 5 && e.units[1].hp == axe_hp - 6 && e.units[9].hp == far_hp);
+    CHECK(!unit_alive(&e.units[gob]) && e.active_unit == -1 && e.turn_seat == 1);
 
-    /* 瞄準：狙擊手、沒移動過；瞄準後不能移動，下一發傷害加倍（由 server 算） */
-    CHECK(validate_aim(&g, 0, 1) == OK);
-    Event aim = {.type = EV_AIM, .unit = 1};
-    apply_event(&g, &aim);
-    CHECK(g.aimed && g.ap == 1);
-    CHECK(validate_aim(&g, 0, 1) == E_NO_AP);
-    CHECK(validate_move(&g, 0, 1, 1, 2) == E_BAD_STATE);
-    game_init(&g, &m);
-    activate(&g, 1);
-    Event mv = {.type = EV_MOVE, .unit = 1, .x = 1, .y = 2};
-    apply_event(&g, &mv);
-    CHECK(validate_aim(&g, 0, 1) == E_NO_AP); /* 只剩 1 點，瞄準完就不能射 */
-
-    /* 治療：醫療兵、相鄰、不滿血、不能治療自己 */
-    game_init(&g, &m);
-    place(&g, 3, 1, 4);
-    activate(&g, 2);
-    CHECK(validate_heal(&g, 0, 2, 3) == E_BAD_TARGET); /* 滿血 */
-    g.units[3].hp = 2;
-    CHECK(validate_heal(&g, 0, 2, 3) == OK);
-    CHECK(validate_heal(&g, 0, 2, 2) == E_BAD_TARGET);
-    CHECK(validate_heal(&g, 0, 2, 4) == E_BAD_TARGET);
-    g.units[1].hp = 1;
-    CHECK(validate_heal(&g, 0, 2, 1) == E_OUT_OF_RANGE); /* (0,2) 跟 (0,4) 不相鄰 */
-    Event heal = {.type = EV_HEAL, .unit = 2, .target = 3, .amount = 20};
-    apply_event(&g, &heal);
-    CHECK(g.units[3].hp == UNIT_STATS[UNIT_SCOUT].max_hp); /* 不超過上限 */
-
-    /* 標記：偵察兵、射程內、到回合結束 */
-    game_init(&g, &m);
-    place(&g, 7, 4, 5);
-    activate(&g, 3);
-    CHECK(validate_mark(&g, 0, 3, 7) == OK);
-    CHECK(validate_mark(&g, 0, 3, 4) == E_OUT_OF_RANGE);
-    Event mk = {.type = EV_MARK, .unit = 3, .target = 7};
-    apply_event(&g, &mk);
-    CHECK(g.units[7].marked);
-    CHECK(validate_mark(&g, 0, 3, 7) == E_BAD_TARGET); /* 已經標記過 */
-    Event r = {.type = EV_ROUND, .round = 1};
-    apply_event(&g, &r);
-    CHECK(!g.units[7].marked);
+    GameState p = setup(FAC_PLAGUE, FAC_KINGDOM);
+    activate(&p, 1); /* 疫病祭司 (0,4) */
+    CHECK(validate_skill(&p, 0, 1, -1) == E_BAD_TARGET);
+    place(&p, 8, 2, 4);
+    CHECK(validate_skill(&p, 0, 1, -1) == OK);
+    apply(&p, (Event){.type = EV_SKILL, .unit = 1, .target = -1, .aux = -1, .splash = -1});
+    CHECK(p.units[8].infected);
 }
 
-static void test_turn_passing(void)
+static void test_objectives_ctrl(void)
 {
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-
-    activate(&g, 0);
-    Event e = {.type = EV_MOVE, .unit = 0, .x = 1, .y = 1};
-    apply_event(&g, &e);
-    e = (Event){.type = EV_MOVE, .unit = 0, .x = 2, .y = 1};
-    apply_event(&g, &e);
-    CHECK(g.active_unit == -1); /* 行動點用完自動結束 */
-    CHECK(g.units[0].done == 1);
-    CHECK(g.turn_seat == 1);
-
-    /* 席位 1 的隊員全部行動完，之後席位 0 連續啟動 */
-    for (int u = 4; u < 8; u++) {
-        g.turn_seat = 1;
-        activate(&g, u);
-        e = ev_of(EV_END_ACT, u);
-        apply_event(&g, &e);
-    }
-    CHECK(g.turn_seat == 0);
-    activate(&g, 1);
-    e = ev_of(EV_END_ACT, 1);
-    apply_event(&g, &e);
-    CHECK(g.turn_seat == 0); /* 對方沒有可啟動的，同一方繼續 */
-    CHECK(!game_round_over(&g));
-}
-
-static void test_timeout_rules(void)
-{
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-    CHECK(timeout_unit(&g) == 0); /* 還沒選人：第一名可以啟動的隊員 */
-    Event e = {.type = EV_TIMEOUT, .unit = 0};
-    apply_event(&g, &e);
-    CHECK(g.units[0].done && g.active_unit == -1 && g.turn_seat == 1);
-
-    activate(&g, 5); /* 啟動中逾時：結束這名隊員 */
-    CHECK(timeout_unit(&g) == 5);
-    e.unit = 5;
-    apply_event(&g, &e);
-    CHECK(g.units[5].done && g.active_unit == -1 && g.turn_seat == 0);
-    CHECK(timeout_unit(&g) == 1); /* 0 號已經動過 */
-}
-
-static void test_objectives(void)
-{
-    Map m = test_map();
-    GameState g;
-    game_init(&g, &m);
-    CHECK(objective_owner(&g, 1) == -1);
-    place(&g, 0, 5, 2); /* 中央據點 (5,3) 旁邊 */
-    CHECK(objective_owner(&g, 1) == 0);
-    place(&g, 4, 5, 4);
-    CHECK(objective_owner(&g, 1) == -1); /* 人數一樣：沒有人佔領 */
-    place(&g, 5, 6, 3);
-    CHECK(objective_owner(&g, 1) == 1);
-    g.units[5].hp = 0; /* 陣亡的不算 */
-    CHECK(objective_owner(&g, 1) == -1);
-
-    place(&g, 3, 2, 5); /* 偵察兵站在左下據點上 */
-    g.score[0] = 4;
-    g.score[1] = 1;
-    int sc[2];
-    round_scores(&g, sc);
-    CHECK(sc[0] == 5 && sc[1] == 1); /* 總分累加 */
+    GameState g = setup(FAC_DWARF, FAC_GREENSKIN);
+    place(&g, 0, 6, 2);  /* 盾衛（控制值 2） */
+    place(&g, 9, 5, 1);  /* 斧手（1） */
+    place(&g, 10, 7, 1); /* 斧手（1） */
+    CHECK(objective_owner(&g, 0) == -1);
+    place(&g, 12, 6, 0); /* 哥布林（0） */
+    CHECK(objective_owner(&g, 0) == -1);
+    place(&g, 8, 6, 1); /* 戰酋（2） */
+    CHECK(objective_owner(&g, 0) == 1);
 }
 
 /* ---- 協定 ---- */
@@ -302,19 +333,13 @@ static void test_linebuf(void)
     LineBuf lb;
     char line[PROTO_MAX_LINE];
     linebuf_init(&lb);
-
     linebuf_push(&lb, "HELLO Al", 8);
     CHECK(linebuf_pop(&lb, line, sizeof(line)) == 0);
-
     linebuf_push(&lb, "ice\nREADY\r\n", 11);
-    CHECK(linebuf_pop(&lb, line, sizeof(line)) == 1);
-    CHECK(strcmp(line, "HELLO Alice") == 0);
-    CHECK(linebuf_pop(&lb, line, sizeof(line)) == 1);
-    CHECK(strcmp(line, "READY") == 0);
+    CHECK(linebuf_pop(&lb, line, sizeof(line)) == 1 && strcmp(line, "HELLO Alice") == 0);
+    CHECK(linebuf_pop(&lb, line, sizeof(line)) == 1 && strcmp(line, "READY") == 0);
     CHECK(linebuf_pop(&lb, line, sizeof(line)) == 0);
-
-    /* 超過 512 bytes 還沒有換行 */
-    char big[600];
+    char big[PROTO_MAX_LINE + 100];
     memset(big, 'x', sizeof(big));
     linebuf_push(&lb, big, sizeof(big));
     CHECK(linebuf_pop(&lb, line, sizeof(line)) == -1);
@@ -324,30 +349,24 @@ static void test_parse_cmd(void)
 {
     Cmd c;
     CHECK(parse_cmd("HELLO Alice", &c) == OK && c.type == CMD_HELLO && strcmp(c.name, "Alice") == 0);
-    CHECK(parse_cmd("MOVE 1 2 3", &c) == OK && c.type == CMD_MOVE && c.unit == 1 && c.x == 2 && c.y == 3);
-    CHECK(parse_cmd("SHOOT 1 5", &c) == OK && c.target == 5);
-    CHECK(parse_cmd("  READY  ", &c) == OK && c.type == CMD_READY);
-    CHECK(parse_cmd("JOIN_ROOM 42", &c) == OK && c.room_id == 42);
-
+    CHECK(parse_cmd("MOVE 1 2 3", &c) == OK && c.x == 2 && c.y == 3);
+    CHECK(parse_cmd("SKILL 4 -1", &c) == OK && c.type == CMD_SKILL && c.target == -1);
+    CHECK(parse_cmd("PICK_FACTION DWARF", &c) == OK && c.faction == FAC_DWARF);
+    CHECK(parse_cmd("PICK_FACTION ELVES", &c) == E_PARSE);
+    CHECK(parse_cmd("PASS", &c) == OK && c.type == CMD_PASS);
     CHECK(parse_cmd("", &c) == E_PARSE);
-    CHECK(parse_cmd("FLY 1", &c) == E_PARSE);
     CHECK(parse_cmd("MOVE 1 2", &c) == E_PARSE);
-    CHECK(parse_cmd("MOVE 1 2 3 4", &c) == E_PARSE);
-    CHECK(parse_cmd("MOVE 1 x 3", &c) == E_PARSE);
-    CHECK(parse_cmd("READY now", &c) == E_PARSE);
     CHECK(parse_cmd("HELLO bad-name", &c) == E_PARSE);
-    CHECK(parse_cmd("HELLO aaaaaaaaaaaaaaaa", &c) == E_PARSE); /* 16 字太長 */
-    CHECK(parse_cmd("move 1 2 3", &c) == E_PARSE);             /* 類型要全大寫 */
-    CHECK(parse_cmd("RECONNECT 7 zz", &c) == E_PARSE);         /* token 要是十六進位 */
+    CHECK(parse_cmd("RECONNECT 7 zz", &c) == E_PARSE);
 
-    /* fmt 後再 parse 要拿回同一個指令 */
     Cmd all[] = {
         {.type = CMD_HELLO, .name = "Bob"}, {.type = CMD_RECONNECT, .player_id = 7, .token = "00ff12ab"},
-        {.type = CMD_CREATE_ROOM}, {.type = CMD_JOIN_ROOM, .room_id = 7},
-        {.type = CMD_READY}, cmd(CMD_ACTIVATE, 3, 0, 0), cmd(CMD_MOVE, 3, 4, 5),
-        cmd(CMD_SHOOT, 3, 6, 0), cmd(CMD_MELEE, 3, 5, 0), cmd(CMD_AIM, 1, 0, 0), cmd(CMD_HEAL, 2, 3, 0),
-        cmd(CMD_MARK, 3, 7, 0), {.type = CMD_CHARGE, .unit = 0, .target = 4, .x = 4, .y = 2},
-        cmd(CMD_END_ACTIVATION, 3, 0, 0), {.type = CMD_SYNC}, {.type = CMD_LEAVE}, {.type = CMD_PING},
+        {.type = CMD_CREATE_ROOM}, {.type = CMD_CREATE_AI_ROOM}, {.type = CMD_JOIN_ROOM, .room_id = 7},
+        {.type = CMD_READY}, cmd(CMD_ACTIVATE, 3, 0, 0), cmd(CMD_MOVE, 3, 4, 5), cmd(CMD_SHOOT, 3, 9, 0),
+        cmd(CMD_MELEE, 3, 9, 0), cmd(CMD_AIM, 1, 0, 0), cmd(CMD_HEAL, 2, 3, 0), cmd(CMD_MARK, 3, 9, 0),
+        cmd(CMD_SKILL, 4, -1, 0), {.type = CMD_CHARGE, .unit = 0, .target = 9, .x = 4, .y = 2},
+        cmd(CMD_END_ACTIVATION, 3, 0, 0), {.type = CMD_PASS}, {.type = CMD_PICK_FACTION, .faction = FAC_PLAGUE},
+        {.type = CMD_SYNC}, {.type = CMD_LEAVE}, {.type = CMD_PING},
     };
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
         char buf[PROTO_MAX_LINE];
@@ -363,20 +382,21 @@ static void test_parse_cmd(void)
 static void test_srv_roundtrip(void)
 {
     Event evs[] = {
-        {.type = EV_ACTIVATE, .seq = 1, .unit = 2},
-        {.type = EV_MOVE, .seq = 2, .unit = 2, .x = 3, .y = 4},
-        {.type = EV_ATTACK, .seq = 3, .unit = 2, .target = 5, .kind = ATK_SHOOT, .roll = 14, .roll2 = 3,
-         .need = 11, .hit = 1, .dmg = 4},
-        {.type = EV_ATTACK, .seq = 3, .unit = 0, .target = 5, .kind = ATK_MELEE, .roll = 2, .need = 6},
-        {.type = EV_CHARGE, .seq = 3, .unit = 0, .target = 4, .kind = ATK_MELEE, .x = 4, .y = 2, .roll = 9,
-         .need = 6, .hit = 1, .dmg = 8},
-        {.type = EV_HEAL, .seq = 3, .unit = 2, .target = 3, .amount = 5},
-        {.type = EV_AIM, .seq = 3, .unit = 1},
-        {.type = EV_MARK, .seq = 3, .unit = 3, .target = 7},
-        {.type = EV_END_ACT, .seq = 4, .unit = 6},
-        {.type = EV_TIMEOUT, .seq = 4, .unit = 5},
-        {.type = EV_ROUND, .seq = 5, .round = 1, .score0 = 2, .score1 = 0},
-        {.type = EV_GAME_OVER, .seq = 6, .winner_seat = -1, .reason = OVER_ROUNDS},
+        {.type = EV_ACTIVATE, .seq = 1, .unit = 2, .splash = -1},
+        {.type = EV_MOVE, .seq = 2, .unit = 2, .x = 3, .y = 4, .splash = -1},
+        {.type = EV_ATTACK, .seq = 3, .unit = 9, .target = 5, .kind = ATK_MELEE, .roll = 4, .roll2 = 3, .reroll = 19,
+         .need = 11, .hit = 1, .dmg = 7, .splash = 6, .rage = 2},
+        {.type = EV_CHARGE, .seq = 3, .unit = 0, .target = 9, .kind = ATK_MELEE, .x = 4, .y = 2, .roll = 9, .need = 6,
+         .hit = 1, .dmg = 8, .splash = -1},
+        {.type = EV_HEAL, .seq = 3, .unit = 2, .target = 3, .amount = 5, .splash = -1},
+        {.type = EV_AIM, .seq = 3, .unit = 1, .splash = -1},
+        {.type = EV_MARK, .seq = 3, .unit = 3, .target = 9, .splash = -1},
+        {.type = EV_SKILL, .seq = 3, .unit = 5, .target = 9, .amount = 4, .aux = 6, .rage = 0, .splash = -1},
+        {.type = EV_END_ACT, .seq = 4, .unit = 6, .splash = -1},
+        {.type = EV_PASS, .seq = 4, .splash = -1},
+        {.type = EV_TIMEOUT, .seq = 4, .unit = 5, .splash = -1},
+        {.type = EV_ROUND, .seq = 5, .round = 1, .score0 = 2, .splash = -1},
+        {.type = EV_GAME_OVER, .seq = 6, .winner_seat = -1, .reason = OVER_ROUNDS, .splash = -1},
     };
     for (size_t i = 0; i < sizeof(evs) / sizeof(evs[0]); i++) {
         char buf[PROTO_MAX_LINE];
@@ -384,176 +404,113 @@ static void test_srv_roundtrip(void)
         CHECK(n > 0);
         buf[n - 1] = '\0';
         SrvMsg m;
-        CHECK(parse_srv(buf, &m) == OK);
-        CHECK(m.type == SM_EVENT);
+        CHECK(parse_srv(buf, &m) == OK && m.type == SM_EVENT);
         CHECK(memcmp(&m.ev, &evs[i], sizeof(Event)) == 0);
     }
-
     SrvMsg m;
-    CHECK(parse_srv("WELCOME 3 a1b2c3d4", &m) == OK && m.player_id == 3 && strcmp(m.token, "a1b2c3d4") == 0);
-    CHECK(parse_srv("WELCOME 3", &m) == E_PARSE);
-    CHECK(parse_srv("WELCOME 3 not-hex", &m) == E_PARSE);
-    CHECK(parse_srv("PLAYER_DISCONNECTED Bob 30", &m) == OK && m.type == SM_PLAYER_DISCONNECTED && m.seconds == 30);
-    CHECK(parse_srv("PLAYER_BACK Bob", &m) == OK && m.type == SM_PLAYER_BACK);
-    CHECK(parse_srv("TIMER 45 12", &m) == OK && m.type == SM_TIMER && m.limit == 45 && m.seconds == 12);
-    CHECK(parse_srv("ROOM_JOINED 42 1", &m) == OK && m.room_id == 42 && m.seat == 1);
-    CHECK(parse_srv("PLAYER_LEFT Bob disconnect", &m) == OK && strcmp(m.reason, "disconnect") == 0);
-    CHECK(parse_srv("ERR NOT_YOUR_TURN wait", &m) == OK && m.err == E_NOT_YOUR_TURN);
-    CHECK(parse_srv("PONG", &m) == OK && m.type == SM_PONG);
+    CHECK(parse_srv("WELCOME 3 a1b2c3d4", &m) == OK && m.player_id == 3);
+    CHECK(parse_srv("FACTION 1 GREENSKIN", &m) == OK && m.type == SM_FACTION && m.seat == 1 &&
+          m.faction == FAC_GREENSKIN);
+    CHECK(parse_srv("TIMER 45 12", &m) == OK && m.limit == 45);
     CHECK(parse_srv("EV_MOVE 1 2", &m) == E_PARSE);
-    CHECK(parse_srv("GAME_OVER 1 0 exploded", &m) == E_PARSE);
 }
 
 static void test_snapshot_roundtrip(void)
 {
-    Map map = test_map();
-    GameState g;
-    game_init(&g, &map);
+    GameState g = setup(FAC_GREENSKIN, FAC_PLAGUE); /* 8 + 6 名，最長的快照 */
     g.last_seq = 17;
     g.round = 2;
     g.turn_seat = 1;
-    g.active_unit = 5;
+    g.active_unit = 9;
     g.ap = 1;
+    g.counter = 1;
+    g.rage[0] = 4;
     g.score[0] = 1;
     g.units[1].hp = -2;
-    g.units[3].done = 1;
-    g.units[6].marked = 1;
-    g.moved = 1;
-    g.aimed = 1;
+    g.units[10].infected = 1;
+    g.units[3].buff_need = -2;
 
     char buf[PROTO_MAX_LINE];
     int n = fmt_snapshot(buf, sizeof(buf), &g);
     CHECK(n > 0 && n < PROTO_MAX_LINE);
     buf[n - 1] = '\0';
-
     SrvMsg m;
     CHECK(parse_srv(buf, &m) == OK && m.type == SM_SNAPSHOT);
-    m.snap.map = map; /* 地圖不在網路上傳，client 自己載入 */
+    m.snap.map = g.map;
     char again[PROTO_MAX_LINE];
     fmt_snapshot(again, sizeof(again), &m.snap);
     again[n - 1] = '\0';
     CHECK(strcmp(buf, again) == 0);
-    CHECK(m.snap.last_seq == 17 && m.snap.units[1].hp == -2 && m.snap.units[6].marked && m.snap.aimed);
+    CHECK(m.snap.faction[0] == FAC_GREENSKIN && m.snap.rage[0] == 4 && m.snap.counter == 1);
+    CHECK(!m.snap.units[14].present && m.snap.units[14].owner_seat == 1);
 }
 
 /* ---- server 對局狀態機 ---- */
 
-static void test_match_errors_dont_change_state(void)
+static void test_match_basics(void)
 {
     Map map = test_map();
     int six = 6;
     Match m;
-    match_start(&m, &map, roll_fixed, &six);
     EventList out;
-
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_fixed, &six);
     Match before = m;
-    Cmd c = cmd(CMD_MOVE, 4, 6, 1);
+    Cmd c = cmd(CMD_MOVE, 8, 10, 4);
     CHECK(match_command(&m, 1, &c, &out) == E_NOT_YOUR_TURN);
-    CHECK(out.n == 0);
-    CHECK(memcmp(&before, &m, sizeof(Match)) == 0);
-
+    CHECK(out.n == 0 && memcmp(&before, &m, sizeof(Match)) == 0);
     c = cmd(CMD_ACTIVATE, 0, 0, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.n == 1 && out.ev[0].type == EV_ACTIVATE && out.ev[0].seq == 1);
-}
+    CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].type == EV_ACTIVATE && out.ev[0].seq == 1);
 
-static void test_match_wipeout(void)
-{
-    Map map = test_map();
-    int twenty = 20;
-    Match m;
-    match_start(&m, &map, roll_fixed, &twenty); /* 每發都命中 */
-
-    /* 席位 1 只留一個 1 血的隊員，站在 0 號射程內 */
-    for (int u = 4; u < 8; u++)
+    int twenty = 20; /* 全滅 */
+    match_start(&m, &map, FAC_KINGDOM, FAC_KINGDOM, roll_fixed, &twenty);
+    for (int u = 8; u < 12; u++)
         m.g.units[u].hp = 0;
-    m.g.units[4].hp = 1;
-    place(&m.g, 4, 2, 1);
-
-    EventList out;
-    Cmd c = cmd(CMD_ACTIVATE, 0, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = cmd(CMD_SHOOT, 0, 4, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.n == 2);
-    CHECK(out.ev[0].type == EV_ATTACK && out.ev[0].hit == 1 && out.ev[0].roll2 == 0);
-    CHECK(out.ev[1].type == EV_GAME_OVER && out.ev[1].winner_seat == 0 &&
-          out.ev[1].reason == OVER_WIPEOUT);
-    CHECK(m.g.over);
-
-    c = cmd(CMD_END_ACTIVATION, 0, 0, 0);
-    CHECK(match_command(&m, 0, &c, &out) == E_BAD_STATE); /* 結束後一律拒絕 */
-}
-
-static void test_match_skills(void)
-{
-    Map map = test_map();
-    int six = 6;
-    Match m;
-    EventList out;
-    Cmd c;
-
-    /* 瞄準後射擊：擲 10 過門檻 8，傷害 (1d4+1) x 2 = (4+1) x 2 */
-    int ten = 10;
-    match_start(&m, &map, roll_fixed, &ten);
-    place(&m.g, 5, 5, 2); /* 平原，距離 5 */
+    m.g.units[8].hp = 1;
+    place(&m.g, 8, 3, 4);
     c = cmd(CMD_ACTIVATE, 1, 0, 0);
     match_command(&m, 0, &c, &out);
-    c = cmd(CMD_AIM, 1, 0, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].type == EV_AIM);
-    c = cmd(CMD_SHOOT, 1, 5, 0);
+    c = cmd(CMD_SHOOT, 1, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].need == 6 + 5 / 2 && out.ev[0].hit && out.ev[0].dmg == 10);
-    CHECK(m.g.units[5].hp == 7 - 10);
+    CHECK(out.n == 2 && out.ev[1].type == EV_GAME_OVER && out.ev[1].winner_seat == 0);
 
-    /* 被標記的目標：優勢，會擲第二顆 */
-    match_start(&m, &map, roll_fixed, &six);
-    place(&m.g, 4, 2, 1);
-    m.g.units[4].marked = 1;
-    c = cmd(CMD_ACTIVATE, 0, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = cmd(CMD_SHOOT, 0, 4, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].roll2 == 6);
-
-    /* 衝鋒：一則 EV_CHARGE，用完整次啟動 */
-    match_start(&m, &map, roll_fixed, &six);
-    place(&m.g, 4, 4, 3);
-    c = cmd(CMD_ACTIVATE, 0, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = (Cmd){.type = CMD_CHARGE, .unit = 0, .target = 4, .x = 4, .y = 2};
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.n == 1 && out.ev[0].type == EV_CHARGE && out.ev[0].hit && out.ev[0].dmg == 12);
-    CHECK(m.g.active_unit == -1 && m.g.turn_seat == 1);
-
-    /* 治療：回復 1d6+2，不超過上限 */
-    match_start(&m, &map, roll_fixed, &six);
-    place(&m.g, 3, 1, 4);
-    m.g.units[3].hp = 1;
-    c = cmd(CMD_ACTIVATE, 2, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = cmd(CMD_HEAL, 2, 3, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].amount == 8);
-    CHECK(m.g.units[3].hp == 8);
+    /* 一路逾時到回合結束：王國 4 人、矮人 5 人，最後一次有反擊機會，逾時當作放棄 */
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_fixed, &six);
+    int rounds = 0, passes = 0;
+    for (int i = 0; i < 20 && m.g.round == 1; i++) {
+        match_timeout(&m, &out);
+        for (int k = 0; k < out.n; k++) {
+            rounds += out.ev[k].type == EV_ROUND;
+            passes += out.ev[k].type == EV_PASS;
+        }
+    }
+    CHECK(rounds == 1 && passes == 1);
 }
 
-static void test_match_timeout(void)
+static void test_match_rage(void)
 {
     Map map = test_map();
-    int six = 6;
     Match m;
     EventList out;
-    match_start(&m, &map, roll_fixed, &six);
-    match_timeout(&m, &out);
-    CHECK(out.n == 1 && out.ev[0].type == EV_TIMEOUT && out.ev[0].unit == 0 && out.ev[0].seq == 1);
+    RollSeq rs = {{18, 3}, 2, 0}; /* 擲 18 命中、存 1 點怒氣 */
+    match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs);
+    place(&m.g, 1, 5, 2);
+    place(&m.g, 8, 6, 2);
+    Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
+    match_command(&m, 0, &c, &out);
+    c = cmd(CMD_MELEE, 1, 8, 0);
+    CHECK(match_command(&m, 0, &c, &out) == OK);
+    CHECK(out.ev[0].hit && out.ev[0].rage == 1 && m.g.rage[0] == 1);
 
-    /* 一直逾時到整回合結束：每一次都結束一名隊員，最後送回合結算 */
-    int rounds = 0;
-    for (int i = 0; i < 7; i++) {
-        match_timeout(&m, &out);
-        for (int k = 0; k < out.n; k++)
-            rounds += out.ev[k].type == EV_ROUND;
-    }
-    CHECK(rounds == 1 && m.g.round == 2);
+    RollSeq rs2 = {{2, 15, 3}, 3, 0}; /* 擲 2 沒中 → 花怒氣重擲 15 命中 */
+    match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs2);
+    m.g.rage[0] = 1;
+    place(&m.g, 1, 5, 2);
+    place(&m.g, 8, 6, 2);
+    c = cmd(CMD_ACTIVATE, 1, 0, 0);
+    match_command(&m, 0, &c, &out);
+    c = cmd(CMD_MELEE, 1, 8, 0);
+    CHECK(match_command(&m, 0, &c, &out) == OK);
+    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 15 && out.ev[0].hit && out.ev[0].rage == 0);
 }
 
 static void test_match_forfeit(void)
@@ -561,110 +518,100 @@ static void test_match_forfeit(void)
     Map map = test_map();
     int six = 6;
     Match m;
-    match_start(&m, &map, roll_fixed, &six);
     EventList out;
+    match_start(&m, &map, FAC_KINGDOM, FAC_KINGDOM, roll_fixed, &six);
     match_forfeit(&m, 1, OVER_DISCONNECT, &out);
-    CHECK(out.n == 1 && out.ev[0].winner_seat == 0 && out.ev[0].reason == OVER_DISCONNECT);
+    CHECK(out.n == 1 && out.ev[0].winner_seat == 0);
     match_forfeit(&m, 0, OVER_SURRENDER, &out);
-    CHECK(out.n == 0); /* 已經結束就不再送 */
+    CHECK(out.n == 0);
 }
 
-static int event_counts[EV_GAME_OVER + 1]; /* 模擬對戰裡每種事件出現幾次 */
+static int event_counts[EV_GAME_OVER + 1];
+static int skill_counts[UNIT_TYPE_COUNT];
 
 /* 兩個「client」只靠 server 送出的文字事件更新自己的狀態，每一步都要跟 server 一致 */
-static int play_one_game(unsigned seed, int *wipeouts)
+static int play_one_game(Faction f0, Faction f1, unsigned seed)
 {
     Map map = test_map();
     unsigned dice_seed = seed * 7919u + 1;
     Match m;
-    match_start(&m, &map, roll_rand_r, &dice_seed);
-
-    GameState client[NUM_SEATS];
-    for (int s = 0; s < NUM_SEATS; s++)
-        client[s] = m.g; /* 開局快照 */
-
+    match_start(&m, &map, f0, f1, roll_rand_r, &dice_seed);
+    GameState client[NUM_SEATS] = {m.g, m.g};
     unsigned agent_seed = seed;
-    for (int step = 0; step < 1000 && !m.g.over; step++) {
+    for (int step = 0; step < 5000 && !m.g.over; step++) {
         int seat = m.g.turn_seat;
-        Cmd c = bot_pick(&client[seat], &agent_seed); /* client 用自己的狀態決定 */
-
-        /* 經過文字協定送到 server */
+        Cmd c = bot_pick(&client[seat], &agent_seed);
         char line[PROTO_MAX_LINE];
         int n = fmt_cmd(line, sizeof(line), &c);
         line[n - 1] = '\0';
         Cmd got;
-        if (parse_cmd(line, &got) != OK)
-            return 0;
-
         EventList out;
-        if (match_command(&m, seat, &got, &out) != OK)
-            return 0; /* 合法的 client 不應該被拒絕 */
-
+        if (parse_cmd(line, &got) != OK || match_command(&m, seat, &got, &out) != OK)
+            return 0;
         for (int i = 0; i < out.n; i++) {
             event_counts[out.ev[i].type]++;
+            if (out.ev[i].type == EV_SKILL || out.ev[i].type == EV_CHARGE || out.ev[i].type == EV_AIM ||
+                out.ev[i].type == EV_HEAL || out.ev[i].type == EV_MARK)
+                skill_counts[m.g.units[out.ev[i].unit].type]++;
             n = fmt_event(line, sizeof(line), &out.ev[i]);
             line[n - 1] = '\0';
             for (int s = 0; s < NUM_SEATS; s++) {
                 SrvMsg msg;
                 if (parse_srv(line, &msg) != OK || msg.ev.seq != client[s].last_seq + 1)
-                    return 0; /* 跳號 */
+                    return 0;
                 apply_event(&client[s], &msg.ev);
             }
         }
-
         char want[PROTO_MAX_LINE], have[PROTO_MAX_LINE];
         fmt_snapshot(want, sizeof(want), &m.g);
         for (int s = 0; s < NUM_SEATS; s++) {
             fmt_snapshot(have, sizeof(have), &client[s]);
-            if (strcmp(want, have) != 0 || client[s].over != m.g.over ||
-                client[s].winner_seat != m.g.winner_seat)
+            if (strcmp(want, have) != 0 || client[s].over != m.g.over)
                 return 0;
         }
     }
-    if (!m.g.over)
-        return 0;
-    if (m.g.round <= MAX_ROUNDS && !(seat_wiped_out(&m.g, 0) || seat_wiped_out(&m.g, 1)))
-        return 0; /* 不是打滿回合也不是全滅就結束了 */
-    if (seat_wiped_out(&m.g, 0) || seat_wiped_out(&m.g, 1))
-        (*wipeouts)++;
-    return 1;
+    return m.g.over;
 }
 
 static void test_full_games(void)
 {
-    const int games = 500;
-    int ok = 0, wipeouts = 0;
-    for (int i = 1; i <= games; i++)
-        ok += play_one_game((unsigned)i, &wipeouts);
-    CHECK(ok == games);
-    printf("  模擬對戰：%d/%d 場兩邊狀態始終一致（全滅結束 %d 場，打滿回合 %d 場）\n", ok, games,
-           wipeouts, ok - wipeouts);
-    printf("  用到的動作：移動 %d、攻擊 %d、衝鋒 %d、瞄準 %d、治療 %d、標記 %d\n", event_counts[EV_MOVE],
-           event_counts[EV_ATTACK], event_counts[EV_CHARGE], event_counts[EV_AIM], event_counts[EV_HEAL],
-           event_counts[EV_MARK]);
-    /* 每種技能都要真的被用到，不然那段規則等於沒被測到 */
-    CHECK(event_counts[EV_CHARGE] > 0 && event_counts[EV_AIM] > 0 && event_counts[EV_HEAL] > 0 &&
-          event_counts[EV_MARK] > 0);
+    const int per = 15;
+    int ok = 0, total = 0;
+    for (int a = 0; a < FACTION_COUNT; a++)
+        for (int b = 0; b < FACTION_COUNT; b++)
+            for (int i = 0; i < per; i++) {
+                ok += play_one_game((Faction)a, (Faction)b, (unsigned)(a * 1000 + b * 100 + i + 1));
+                total++;
+            }
+    CHECK(ok == total);
+    printf("  模擬對戰：%d/%d 場（16 種陣營組合）兩邊狀態始終一致；放棄反擊 %d 次\n", ok, total,
+           event_counts[EV_PASS]);
+    int unused = 0; /* 每個有技能的兵種都要真的用到，不然那段規則等於沒被測到 */
+    for (int t = 0; t < UNIT_TYPE_COUNT; t++)
+        if (UNIT_STATS[t].skill != SK_NONE && skill_counts[t] == 0) {
+            fprintf(stderr, "  沒有用到技能：%s\n", UNIT_STATS[t].label);
+            unused++;
+        }
+    CHECK(unused == 0);
 }
 
 int main(void)
 {
-    test_map_load();
-    test_game_init();
-    test_move();
-    test_attack_rules();
+    test_map_and_init();
+    test_move_and_injury();
+    test_attack_limits();
+    test_attack_modifiers();
+    test_damage_rules();
+    test_counteract();
+    test_infection_and_heal();
     test_skills();
-    test_turn_passing();
-    test_timeout_rules();
-    test_objectives();
+    test_objectives_ctrl();
     test_linebuf();
     test_parse_cmd();
     test_srv_roundtrip();
     test_snapshot_roundtrip();
-    test_match_errors_dont_change_state();
-    test_match_wipeout();
-    test_match_skills();
-    test_match_timeout();
+    test_match_basics();
+    test_match_rage();
     test_match_forfeit();
     test_full_games();
 

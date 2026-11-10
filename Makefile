@@ -16,6 +16,7 @@ TEST_OBJ   := $(BUILD)/server/match.o $(BUILD)/client/bot.o $(BUILD)/tests/test_
 NET_TEST_OBJ := $(BUILD)/client/bot.o $(BUILD)/tests/spawn.o $(BUILD)/tests/test_server.o
 CLI_TEST_OBJ := $(CLIENT_CORE) $(BUILD)/tests/spawn.o $(BUILD)/tests/test_client.o
 WS_TEST_OBJ := $(BUILD)/server/ws.o $(BUILD)/tests/spawn.o $(BUILD)/tests/test_ws.o
+SIM_OBJ := $(BUILD)/server/match.o $(BUILD)/client/bot.o $(BUILD)/tests/sim.o
 
 # 圖形版 client（bin/client_gui）要有 raylib：
 #   - 有 third_party/raylib-src/src/libraylib.a（自己編的）就自動用它
@@ -85,6 +86,11 @@ $(BIN)/test_client: $(COMMON_OBJ) $(CLI_TEST_OBJ)
 	@mkdir -p $(BIN)
 	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS)
 
+# 平衡模擬：./bin/sim [每個組合幾場]
+$(BIN)/sim: $(COMMON_OBJ) $(SIM_OBJ)
+	@mkdir -p $(BIN)
+	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS)
+
 $(BIN)/test_ws: $(COMMON_OBJ) $(WS_TEST_OBJ)
 	@mkdir -p $(BIN)
 	$(CC) $^ -o $@ $(LDFLAGS) $(REQ_LDFLAGS)
@@ -134,4 +140,4 @@ web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(R
 clean:
 	rm -rf $(BUILD) $(BIN)
 
--include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/main_gui.d
+-include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/main_gui.d

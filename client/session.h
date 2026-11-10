@@ -38,6 +38,7 @@ typedef struct {
     int seat;
     char opponent[PROTO_MAX_NAME];
     int ready_sent;
+    Faction faction[NUM_SEATS]; /* 房間裡雙方選的陣營（server 的 FACTION 訊息） */
 
     GameState g;
     Map map;
@@ -103,6 +104,9 @@ ErrCode session_charge(Session *s, int target, int x, int y);
 ErrCode session_aim(Session *s);
 ErrCode session_heal(Session *s, int target);
 ErrCode session_mark(Session *s, int target);
+ErrCode session_skill(Session *s, int target); /* 其他陣營的技能；不需要對象給 -1 */
+ErrCode session_pass(Session *s);              /* 放棄這次反擊 */
+void session_pick_faction(Session *s, Faction f);
 ErrCode session_end(Session *s);
 /* 衝鋒要站的位置：目標旁邊走得到、花費最少的格子；找不到回傳 0 */
 int session_charge_spot(const Session *s, int target, int *x, int *y);

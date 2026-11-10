@@ -56,7 +56,8 @@ typedef struct {
     char token[PROTO_TOKEN_LEN];
 } TC;
 
-static int skip_pong = 1; /* 等待時會一直送 PING，收到的 PONG 預設略過 */
+static int skip_pong = 1;    /* 等待時會一直送 PING，收到的 PONG 預設略過 */
+static int skip_faction = 1; /* 進房時會收到雙方陣營的 FACTION，預設略過（專門的測試會打開） */
 
 static int tc_open(TC *t)
 {
@@ -107,6 +108,8 @@ static int tc_recv(TC *t, char *line, int timeout_ms)
     for (;;) {
         int r = linebuf_pop(&t->lb, line, PROTO_MAX_LINE);
         if (r == 1 && skip_pong && strcmp(line, "PONG") == 0)
+            continue;
+        if (r == 1 && skip_faction && strncmp(line, "FACTION ", 8) == 0)
             continue;
         if (r == 1)
             return 1;
@@ -231,10 +234,10 @@ static void test_lobby_and_turns(void)
     CHECK(setup_game(&a, &b, "Alice", "Bob"));
     CHECK(a.seat == 0 && b.seat == 1 && a.room == b.room);
 
-    tc_send(&b, "ACTIVATE 4");
+    tc_send(&b, "ACTIVATE 8");
     CHECK(tc_expect(&b, "ERR NOT_YOUR_TURN", NULL));
-    tc_send(&a, "ACTIVATE 4");
-    CHECK(tc_expect(&a, "ERR BAD_TARGET", NULL));
+    tc_send(&a, "ACTIVATE 8");
+    CHECK(tc_expect(&a, "ERR BAD_TARGET", NULL)); /* 對方的隊員 */
 
     /* 一則訊息分兩次送 */
     tc_raw(&a, "ACTI", 4);
@@ -244,11 +247,11 @@ static void test_lobby_and_turns(void)
     CHECK(tc_expect(&b, "EV_ACTIVATE 1 0", NULL));
 
     /* 一次送兩則 */
-    tc_raw(&a, "MOVE 0 1 1\nMOVE 0 1 0\n", 22);
-    CHECK(tc_expect(&a, "EV_MOVE 2 0 1 1", NULL));
-    CHECK(tc_expect(&a, "EV_MOVE 3 0 1 0", NULL));
-    CHECK(tc_expect(&b, "EV_MOVE 2 0 1 1", NULL));
-    CHECK(tc_expect(&b, "EV_MOVE 3 0 1 0", line));
+    tc_raw(&a, "MOVE 0 2 4\nMOVE 0 2 3\n", 22);
+    CHECK(tc_expect(&a, "EV_MOVE 2 0 2 4", NULL));
+    CHECK(tc_expect(&a, "EV_MOVE 3 0 2 3", NULL));
+    CHECK(tc_expect(&b, "EV_MOVE 2 0 2 4", NULL));
+    CHECK(tc_expect(&b, "EV_MOVE 3 0 2 3", line));
 
     tc_send(&a, "SYNC");
     CHECK(tc_expect(&a, "SNAPSHOT 3 1 1 1 -1 0", NULL)); /* 換席位 1 */
@@ -299,7 +302,7 @@ static int play_net_game(unsigned seed)
     mine[strlen(mine) - 1] = '\0';
     ok = ok && strcmp(line, mine) == 0;
 
-    tc_send(&a, "MOVE 0 1 1");
+    tc_send(&a, "MOVE 0 2 4");
     ok = ok && tc_expect(&a, "ERR BAD_STATE", NULL); /* 對局結束後一律拒絕 */
     tc_close(&a);
     tc_close(&b);
@@ -380,6 +383,42 @@ static void test_reconnect(void)
     tc_close(&b3);
 }
 
+/* 選陣營：雙方都收到通知，開戰時用選好的陣營 */
+static void test_pick_faction(void)
+{
+    TC a, b;
+    char line[PROTO_MAX_LINE];
+    skip_faction = 0;
+    CHECK(tc_hello(&a, "Kim") && tc_hello(&b, "Lee"));
+    tc_send(&a, "CREATE_ROOM");
+    CHECK(tc_expect(&a, "ROOM_JOINED ", line));
+    int room;
+    sscanf(line, "ROOM_JOINED %d", &room);
+    CHECK(tc_expect(&a, "FACTION 0 KINGDOM", NULL));
+    CHECK(tc_expect(&a, "FACTION 1 KINGDOM", NULL));
+    tc_send(&b, "JOIN_ROOM %d", room);
+    CHECK(tc_expect(&b, "ROOM_JOINED ", NULL));
+    CHECK(tc_expect(&b, "PLAYER_JOINED Kim", NULL));
+    CHECK(tc_expect(&a, "PLAYER_JOINED Lee", NULL));
+    CHECK(tc_expect(&b, "FACTION 0 KINGDOM", NULL));
+    CHECK(tc_expect(&b, "FACTION 1 KINGDOM", NULL));
+    tc_send(&b, "PICK_FACTION GREENSKIN");
+    CHECK(tc_expect(&a, "FACTION 1 GREENSKIN", NULL));
+    CHECK(tc_expect(&b, "FACTION 1 GREENSKIN", NULL));
+    tc_send(&a, "PICK_FACTION PLAGUE");
+    CHECK(tc_expect(&a, "FACTION 0 PLAGUE", NULL));
+    CHECK(tc_expect(&b, "FACTION 0 PLAGUE", NULL));
+    tc_send(&a, "READY");
+    tc_send(&b, "READY");
+    CHECK(tc_expect(&a, "SNAPSHOT ", line));
+    CHECK(strstr(line, " PLAGUE GREENSKIN ") != NULL);
+    tc_send(&a, "PICK_FACTION DWARF");
+    CHECK(tc_wait_for(&a, "ERR BAD_STATE", NULL, 2000, NULL)); /* 開戰後不能換 */
+    skip_faction = 1;
+    tc_close(&a);
+    tc_close(&b);
+}
+
 /* 對電腦：bot 由 server 負責，真人這邊也用 bot 邏輯下，打完一整局 */
 static void test_vs_ai(void)
 {
@@ -442,9 +481,9 @@ static void test_turn_timeout(void)
     CHECK(setup_game(&a, &b, "Ivy", "Jack"));
     CHECK(tc_wait_for(&a, "EV_TIMEOUT 1 0", NULL, 5000, &b)); /* 還沒選人：0 號算行動過 */
     CHECK(tc_wait_for(&b, "EV_TIMEOUT 1 0", NULL, 1000, NULL));
-    tc_send(&b, "ACTIVATE 4");
-    CHECK(tc_wait_for(&b, "EV_ACTIVATE 2 4", NULL, 1000, NULL));
-    CHECK(tc_wait_for(&b, "EV_TIMEOUT 3 4", NULL, 5000, &a)); /* 啟動了但沒做完：時間到也結束 */
+    tc_send(&b, "ACTIVATE 8");
+    CHECK(tc_wait_for(&b, "EV_ACTIVATE 2 8", NULL, 1000, NULL));
+    CHECK(tc_wait_for(&b, "EV_TIMEOUT 3 8", NULL, 5000, &a)); /* 啟動了但沒做完：時間到也結束 */
     tc_close(&a);
     tc_close(&b);
 }
@@ -509,7 +548,7 @@ static void test_bad_input(void)
     tc_send(&t, "READY");
     CHECK(tc_expect(&t, "ERR BAD_STATE", NULL)); /* 不在房間裡 */
 
-    char big[700];
+    char big[PROTO_MAX_LINE + 200];
     memset(big, 'x', sizeof(big));
     tc_raw(&t, big, sizeof(big));
     CHECK(tc_expect(&t, "ERR PARSE", NULL));
@@ -560,6 +599,7 @@ int main(void)
     test_reconnect();
     test_turn_timeout();
     test_vs_ai();
+    test_pick_faction();
     test_surrender();
     test_full_games();
     test_heartbeat();

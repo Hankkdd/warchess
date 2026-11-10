@@ -56,6 +56,8 @@ static void run_bot(App *a)
     case CMD_AIM:            session_aim(s); break;
     case CMD_HEAL:           session_heal(s, c.target); break;
     case CMD_MARK:           session_mark(s, c.target); break;
+    case CMD_SKILL:          session_skill(s, c.target); break;
+    case CMD_PASS:           session_pass(s); break;
     case CMD_END_ACTIVATION: session_end(s); break;
     default: break;
     }

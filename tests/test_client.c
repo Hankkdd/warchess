@@ -60,7 +60,7 @@ static void start_session(Session *s, Capture *cap, int seat)
     session_ready(s);
 
     GameState g;
-    game_init(&g, &map);
+    game_init(&g, &map, FAC_KINGDOM, FAC_KINGDOM);
     char snap[PROTO_MAX_LINE];
     int n = fmt_snapshot(snap, sizeof(snap), &g);
     snap[n - 1] = '\0';
@@ -77,8 +77,8 @@ static void test_session_flow(void)
     CHECK(session_my_turn(&s));
 
     /* 本地就擋掉：不送出 */
-    CHECK(session_activate(&s, 4) == E_BAD_TARGET);
-    CHECK(session_move(&s, 1, 1) == E_BAD_STATE);
+    CHECK(session_activate(&s, 8) == E_BAD_TARGET);
+    CHECK(session_move(&s, 2, 4) == E_BAD_STATE);
     CHECK(cap.n == 2);
 
     /* 送出後在收到結果之前不能再操作 */
@@ -90,10 +90,10 @@ static void test_session_flow(void)
 
     session_handle_line(&s, "EV_ACTIVATE 1 0");
     CHECK(session_can_act(&s));
-    CHECK(session_move(&s, 1, 1) == OK);
-    CHECK(last(&cap).type == CMD_MOVE && last(&cap).x == 1 && last(&cap).y == 1);
-    session_handle_line(&s, "EV_MOVE 2 0 1 1");
-    CHECK(s.g.units[0].x == 1 && s.g.ap == 1);
+    CHECK(session_move(&s, 2, 4) == OK);
+    CHECK(last(&cap).type == CMD_MOVE && last(&cap).x == 2 && last(&cap).y == 4);
+    session_handle_line(&s, "EV_MOVE 2 0 2 4");
+    CHECK(s.g.units[0].x == 2 && s.g.ap == 1);
     CHECK(session_end(&s) == OK);
     session_handle_line(&s, "EV_END_ACT 3 0");
     CHECK(!session_my_turn(&s)); /* 換對手 */
@@ -117,7 +117,7 @@ static void test_session_desync(void)
 
     /* 快照到了：以快照為準，之後接著套用 */
     GameState g;
-    game_init(&g, &map);
+    game_init(&g, &map, FAC_KINGDOM, FAC_KINGDOM);
     g.last_seq = 4;
     g.turn_seat = 1;
     g.units[0].done = 1;
@@ -130,7 +130,7 @@ static void test_session_desync(void)
     CHECK(s.g.last_seq == 4);
 
     /* 對局中收到 ERR 也代表不同步 */
-    CHECK(session_activate(&s, 4) == OK);
+    CHECK(session_activate(&s, 8) == OK);
     session_handle_line(&s, "ERR NOT_YOUR_TURN rejected");
     CHECK(last(&cap).type == CMD_SYNC && !s.pending);
 }
@@ -178,7 +178,7 @@ static void test_session_reconnect(void)
     CHECK(s.phase == PH_RECONNECTING); /* 還沒拿到快照 */
     session_handle_line(&s, "PLAYER_JOINED Rival");
     GameState g;
-    game_init(&g, &map);
+    game_init(&g, &map, FAC_KINGDOM, FAC_KINGDOM);
     g.last_seq = 9;
     char snap[PROTO_MAX_LINE];
     int n = fmt_snapshot(snap, sizeof(snap), &g);
