@@ -844,7 +844,17 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     SetTraceLogLevel(LOG_WARNING);
+    /* raylib 5.5 在開不了視窗時不會停下來，會在 OpenGL 初始化時當掉，所以先自己檢查 */
+    if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
+        fprintf(stderr, "開不了視窗：這台機器沒有可用的螢幕（沒有 DISPLAY）。可以改用文字版 ./bin/client\n");
+        return 1;
+    }
     InitWindow(WIN_W, WIN_H, "warchess");
+    if (!IsWindowReady()) {
+        /* 例如在沒有螢幕的機器上（沒有 DISPLAY）執行 */
+        fprintf(stderr, "開不了視窗：這台機器沒有可用的螢幕。可以改用文字版 ./bin/client\n");
+        return 1;
+    }
     SetTargetFPS(60);
     load_fonts(font_path);
     /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
