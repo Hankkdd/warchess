@@ -39,7 +39,7 @@ else ifeq ($(RAYLIB),1)
 GUI_CFLAGS := $(shell pkg-config --cflags raylib)
 GUI_LIBS   := $(shell pkg-config --libs raylib) -lm
 endif
-GUI_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/gui.o $(BUILD)/client/sfx.o $(BUILD)/client/voxel.o $(BUILD)/client/main_gui.o
+GUI_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/gui.o $(BUILD)/client/sfx.o $(BUILD)/client/voxel.o $(BUILD)/client/sprites.o $(BUILD)/client/main_gui.o
 
 .PHONY: all test asan tsan clean web
 
@@ -63,6 +63,10 @@ $(BUILD)/client/sfx.o: client/sfx.c
 	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
 
 $(BUILD)/client/voxel.o: client/voxel.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
+
+$(BUILD)/client/sprites.o: client/sprites.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
 
@@ -128,7 +132,7 @@ tsan:
 # 先 source ~/emsdk/emsdk_env.sh，raylib 也要先用 PLATFORM=PLATFORM_WEB 編過（見 README）
 EMCC        ?= emcc
 RAYLIB_WEB  := $(LOCAL_RAYLIB)/libraylib.web.a
-WEB_SRC     := common/game.c common/protocol.c client/session.c client/app.c client/bot.c client/gui.c client/sfx.c client/voxel.c \
+WEB_SRC     := common/game.c common/protocol.c client/session.c client/app.c client/bot.c client/gui.c client/sfx.c client/voxel.c client/sprites.c \
                client/conn_web.c client/main_web.c
 WEB_ASSETS  := $(BUILD)/web_assets
 FONT_CJK    ?= /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
@@ -136,9 +140,11 @@ FONT_LATIN  ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 
 web: web/warchess.js
 
-web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(RAYLIB_WEB) Makefile
+web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(wildcard assets/sprites/*/*.png) $(RAYLIB_WEB) Makefile
 	@mkdir -p $(WEB_ASSETS)/assets $(WEB_ASSETS)/maps
 	cp maps/map01.txt $(WEB_ASSETS)/maps/
+	rm -rf $(WEB_ASSETS)/assets/sprites && mkdir -p $(WEB_ASSETS)/assets/sprites
+	for d in assets/sprites/*/; do mkdir -p $(WEB_ASSETS)/$$d && cp $$d*.png $(WEB_ASSETS)/$$d; done
 	cp $(FONT_CJK) $(WEB_ASSETS)/assets/font_cjk.ttf
 	cp $(FONT_LATIN) $(WEB_ASSETS)/assets/font_latin.ttf
 	$(EMCC) -std=c11 -O2 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -DPLATFORM_WEB -DUSE_RAYLIB \
@@ -148,4 +154,4 @@ web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(R
 clean:
 	rm -rf $(BUILD) $(BIN)
 
--include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/sfx.d $(BUILD)/client/voxel.d $(BUILD)/client/main_gui.d
+-include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/sfx.d $(BUILD)/client/voxel.d $(BUILD)/client/sprites.d $(BUILD)/client/main_gui.d

@@ -1,0 +1,15 @@
+{
+  "character_id": "4e268c12-1cea-4143-b3cf-f7f84d31a473",
+  "description": "a fat round dwarf berserker with a big bare belly and blue war paint tattoos, tall wild orange mohawk, huge orange beard, bright magenta kilt, holding a huge battle axe in each hand, aggressive stance, very short and very wide",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.3,
+    "arms_length": 0.85,
+    "legs_length": 0.55,
+    "shoulder_width": 1.6,
+    "hip_width": 1.7
+  }
+}

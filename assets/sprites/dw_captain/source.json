@@ -1,0 +1,15 @@
+{
+  "character_id": "d9d23a22-6d60-4c1b-be50-d638149442b4",
+  "description": "a fat round dwarf captain with a big belly, very long braided red beard reaching his belt, steel helmet with two huge curved horns, gold trimmed armor, long bright magenta cape, holding a big two-handed war hammer raised high, very short and very wide",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.3,
+    "arms_length": 0.85,
+    "legs_length": 0.55,
+    "shoulder_width": 1.6,
+    "hip_width": 1.7
+  }
+}

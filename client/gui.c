@@ -9,6 +9,7 @@
 #include "gui.h"
 #include "sfx.h"
 #include "voxel.h"
+#include "sprites.h"
 
 #include <math.h>
 #include <raylib.h>
@@ -517,8 +518,8 @@ static void draw_unit3d(Session *s, int i, int flash)
     }
     DrawCylinder((Vector3){b.x, b.y + 0.01f, b.z}, 0.3f, 0.3f, 0.02f, 16, (Color){0, 0, 0, 60}); /* 影子 */
 
-    if (vox_has(u->type)) {
-        /* 體素模型：底座是隊伍色的圓盤，模型面向敵方；攻擊時轉向目標並往前衝 */
+    if (sprites_has(u->type) || vox_has(u->type)) {
+        /* 像素圖立牌或體素模型：底座是隊伍色的圓盤，模型面向敵方；攻擊時轉向目標並往前衝 */
         DrawCylinder((Vector3){b.x, b.y + 0.012f, b.z}, 0.34f, 0.36f, 0.035f, 24, ColorBrightness(SEAT_COLOR[u->owner_seat], -0.2f));
         float yaw = u->owner_seat == 0 ? 0.0f : 180.0f;
         double now = GetTime();
@@ -545,7 +546,10 @@ static void draw_unit3d(Session *s, int i, int flash)
         Color tint = u->done ? (Color){150, 150, 155, 255} : WHITE;
         if (flash)
             tint = (Color){255, 150, 150, 255};
-        vox_draw(u->type, u->owner_seat, p, yaw, 1.0f, tint);
+        if (sprites_has(u->type))
+            sprites_draw(u->type, u->owner_seat, cam, p, yaw, 0.74f, tint);
+        else
+            vox_draw(u->type, u->owner_seat, p, yaw, 1.0f, tint);
         return;
     }
 
@@ -1104,7 +1108,7 @@ static void draw_overlay2d(Session *s)
         if (!unit_alive(u))
             continue;
         Vector3 b = unit_base(g, i);
-        float lh = vox_has(u->type) ? fminf(vox_height(u->type), 1.15f) + 0.12f : 0.95f * UNIT_SCALE;
+        float lh = sprites_has(u->type) ? 0.9f : vox_has(u->type) ? fminf(vox_height(u->type), 1.15f) + 0.12f : 0.95f * UNIT_SCALE;
         Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + lh, b.z}, cam, VIEW_W, VIEW_H);
         p.x += BOARD_X;
         p.y += BOARD_Y;
@@ -2020,6 +2024,7 @@ int gui_init(const char *shot_path, const char *font_path)
     load_fonts(font_path);
     sfx_init();
     vox_init(SEAT_COLOR);
+    sprites_init(SEAT_COLOR);
     /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
     note_glyphs("戰棋第回合比分輪到你對手行動中局結束房間席位藍紅突擊狙血射程已動陣亡啟剩點開始移射命沒結束，：（）");
     reload_font();
@@ -2040,7 +2045,7 @@ static void draw_gallery(void)
 {
     int types[UNIT_TYPE_COUNT], n = 0;
     for (int t = 0; t < UNIT_TYPE_COUNT; t++)
-        if (vox_has((UnitType)t))
+        if (vox_has((UnitType)t) || sprites_has((UnitType)t))
             types[n++] = t;
     text("模型展示：前排藍隊、後排紅隊，自動旋轉", 24, 18, 24, TEXT);
     if (n == 0)
@@ -2061,7 +2066,10 @@ static void draw_gallery(void)
             Vector3 p = {k * spacing, 0, seat == 0 ? 0.7f : -1.0f};
             DrawCylinder(p, 0.36f, 0.38f, 0.035f, 24, ColorBrightness(SEAT_COLOR[seat], -0.2f));
             p.y += 0.035f;
-            vox_draw((UnitType)types[k], seat, p, yaw + seat * 180, 1.0f, WHITE);
+            if (sprites_has((UnitType)types[k]))
+                sprites_draw((UnitType)types[k], seat, c, p, yaw + seat * 180, 0.74f, WHITE);
+            else
+                vox_draw((UnitType)types[k], seat, p, yaw + seat * 180, 1.0f, WHITE);
         }
     rlEnableBackfaceCulling();
     EndMode3D();
@@ -2178,6 +2186,7 @@ void gui_close(void)
 {
     sfx_close();
     vox_close();
+    sprites_close();
     if (cjk_ok)
         UnloadFont(cjk);
     if (latin_ok)

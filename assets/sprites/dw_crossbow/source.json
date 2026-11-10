@@ -1,0 +1,15 @@
+{
+  "character_id": "5b46f987-eeea-4270-b8ee-0f1a78f728f0",
+  "description": "a fat round dwarf crossbowman with a big belly, braided blond beard, round steel helmet, chainmail, bright magenta tabard, aiming a big heavy steel crossbow forward, quiver full of bolts on his back, very short and very wide",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.3,
+    "arms_length": 0.85,
+    "legs_length": 0.55,
+    "shoulder_width": 1.6,
+    "hip_width": 1.7
+  }
+}
