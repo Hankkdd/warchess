@@ -1,0 +1,15 @@
+{
+  "character_id": "2ab6cf22-31f9-452b-9dab-d93978a86cd5",
+  "description": "a muscular orc warrior, green skin, big tusks, snarling, crude scrap metal shoulder plate, bright magenta war paint and a bright magenta sash, leather straps, holding a big chopping axe, gritty realistic dark fantasy style, detailed shading, menacing",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.1,
+    "arms_length": 1.25,
+    "legs_length": 0.85,
+    "shoulder_width": 1.6,
+    "hip_width": 1.25
+  }
+}

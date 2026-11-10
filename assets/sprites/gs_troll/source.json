@@ -1,0 +1,15 @@
+{
+  "character_id": "4cea6048-c97f-49c3-8ece-944a38c23e6e",
+  "description": "a huge hulking cave troll, mossy gray-green skin, shaggy brown hair and beard, big nose, tusks, hunched back, very long arms, bright magenta loincloth, carrying a massive tree log club on his shoulder, gritty realistic dark fantasy style, detailed shading, menacing",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 0.9,
+    "arms_length": 1.5,
+    "legs_length": 0.9,
+    "shoulder_width": 1.9,
+    "hip_width": 1.4
+  }
+}
