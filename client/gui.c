@@ -8,6 +8,7 @@
  */
 #include "gui.h"
 #include "sfx.h"
+#include "voxel.h"
 
 #include <math.h>
 #include <raylib.h>
@@ -470,6 +471,10 @@ static Vector3 unit_base(const GameState *g, int i)
     return (Vector3){disp_x[i], tile_top(g, tx, ty), disp_z[i]};
 }
 
+/* 簡單的動作：攻擊時往目標衝一下、被打中往後縮一下（在 play_event_fx 裡設定） */
+static double lunge_t0[NUM_UNITS], recoil_t0[NUM_UNITS];
+static int lunge_to[NUM_UNITS];
+
 /* 單位的立體造型：身體、頭，加上各職業的配件 */
 static void draw_unit3d(Session *s, int i, int flash)
 {
@@ -511,6 +516,38 @@ static void draw_unit3d(Session *s, int i, int flash)
                      (Color){120, 255, 150, 255});
     }
     DrawCylinder((Vector3){b.x, b.y + 0.01f, b.z}, 0.3f, 0.3f, 0.02f, 16, (Color){0, 0, 0, 60}); /* 影子 */
+
+    if (vox_has(u->type)) {
+        /* 體素模型：底座是隊伍色的圓盤，模型面向敵方；攻擊時轉向目標並往前衝 */
+        DrawCylinder((Vector3){b.x, b.y + 0.012f, b.z}, 0.34f, 0.36f, 0.035f, 24, ColorBrightness(SEAT_COLOR[u->owner_seat], -0.2f));
+        float yaw = u->owner_seat == 0 ? 0.0f : 180.0f;
+        double now = GetTime();
+        Vector3 p = b;
+        p.y += 0.035f;
+        double lt = now - lunge_t0[i];
+        if (lt >= 0 && lt < 0.45 && lunge_to[i] >= 0) {
+            Vector3 t = unit_base(g, lunge_to[i]);
+            float dx = t.x - b.x, dz = t.z - b.z, len = sqrtf(dx * dx + dz * dz);
+            if (len > 0.01f) {
+                yaw = atan2f(-dz, dx) * RAD2DEG;
+                float k = (float)sin(lt / 0.45 * PI) * 0.22f;
+                p.x += dx / len * k;
+                p.z += dz / len * k;
+            }
+        }
+        double rt = now - recoil_t0[i];
+        if (rt >= 0 && rt < 0.3) {
+            float k = (float)sin(rt / 0.3 * PI) * 0.12f;
+            p.x -= cosf(yaw * DEG2RAD) * k;
+            p.z += sinf(yaw * DEG2RAD) * k;
+        }
+        p.y += 0.015f * sinf((float)now * 2.2f + i * 1.7f); /* 待機時輕輕上下 */
+        Color tint = u->done ? (Color){150, 150, 155, 255} : WHITE;
+        if (flash)
+            tint = (Color){255, 150, 150, 255};
+        vox_draw(u->type, u->owner_seat, p, yaw, 1.0f, tint);
+        return;
+    }
 
     /* 以腳底為中心整個放大；raylib 的形狀函式會套用 rlgl 目前的矩陣 */
     rlPushMatrix();
@@ -778,6 +815,10 @@ static void play_event_fx(Session *s)
                 sfx_play(SFX_DICE);
                 sfx_play_later(e->hit ? SFX_HIT : SFX_MISS, later);
             }
+            lunge_t0[e->unit] = GetTime() + (e->type == EV_CHARGE ? 0.15 : 0);
+            lunge_to[e->unit] = e->target;
+            if (e->hit)
+                recoil_t0[e->target] = GetTime() + later;
             Vector3 t = Vector3Add(unit_center(g, e->target), up);
             if (e->hit) {
                 burst(t, 14 + e->dmg * 2, (Color){255, 110, 50, 255}, 1.6f, 1.4f, 0.55f, 0.07f, 4, later);
@@ -1063,7 +1104,8 @@ static void draw_overlay2d(Session *s)
         if (!unit_alive(u))
             continue;
         Vector3 b = unit_base(g, i);
-        Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + 0.95f * UNIT_SCALE, b.z}, cam, VIEW_W, VIEW_H);
+        float lh = vox_has(u->type) ? fminf(vox_height(u->type), 1.15f) + 0.12f : 0.95f * UNIT_SCALE;
+        Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + lh, b.z}, cam, VIEW_W, VIEW_H);
         p.x += BOARD_X;
         p.y += BOARD_Y;
         char label[16];
@@ -1977,11 +2019,57 @@ int gui_init(const char *shot_path, const char *font_path)
 #endif
     load_fonts(font_path);
     sfx_init();
+    vox_init(SEAT_COLOR);
     /* 先把固定會用到的中文載進來，少一點第一幀的缺字 */
     note_glyphs("戰棋第回合比分輪到你對手行動中局結束房間席位藍紅突擊狙血射程已動陣亡啟剩點開始移射命沒結束，：（）");
     reload_font();
     g_shot_path = shot_path;
     return 0;
+}
+
+/* ---- 模型展示 ---- */
+static int gallery = 0;
+
+void gui_set_gallery(int on)
+{
+    gallery = on;
+}
+
+/* 每個有體素模型的兵種排成兩排（藍、紅），慢慢轉；用透視相機放大看 */
+static void draw_gallery(void)
+{
+    int types[UNIT_TYPE_COUNT], n = 0;
+    for (int t = 0; t < UNIT_TYPE_COUNT; t++)
+        if (vox_has((UnitType)t))
+            types[n++] = t;
+    text("模型展示：前排藍隊、後排紅隊，自動旋轉", 24, 18, 24, TEXT);
+    if (n == 0)
+        return;
+    float spacing = 1.25f;
+    float width = (n - 1) * spacing;
+    Camera3D c = {0};
+    c.position = (Vector3){width / 2, 2.0f, 3.0f + n * 0.65f};
+    c.target = (Vector3){width / 2, 0.45f, 0};
+    c.up = (Vector3){0, 1, 0};
+    c.fovy = 34;
+    c.projection = CAMERA_PERSPECTIVE;
+    BeginMode3D(c);
+    rlDisableBackfaceCulling();
+    float yaw = (float)GetTime() * 35;
+    for (int k = 0; k < n; k++)
+        for (int seat = 0; seat < NUM_SEATS; seat++) {
+            Vector3 p = {k * spacing, 0, seat == 0 ? 0.7f : -1.0f};
+            DrawCylinder(p, 0.36f, 0.38f, 0.035f, 24, ColorBrightness(SEAT_COLOR[seat], -0.2f));
+            p.y += 0.035f;
+            vox_draw((UnitType)types[k], seat, p, yaw + seat * 180, 1.0f, WHITE);
+        }
+    rlEnableBackfaceCulling();
+    EndMode3D();
+    for (int k = 0; k < n; k++) {
+        Vector2 sp = GetWorldToScreen((Vector3){k * spacing, -0.15f, 0.9f}, c);
+        const char *nm = UNIT_STATS[types[k]].label;
+        text(nm, sp.x - text_w(nm, 22) / 2, sp.y, 22, TEXT);
+    }
 }
 
 /* 輪到你時叮一聲；剩 10 秒內每秒滴一下 */
@@ -2027,6 +2115,12 @@ int gui_frame(App *a)
     BeginDrawing();
     ClearBackground(BG);
     apply_scale();
+    if (gallery) {
+        draw_gallery();
+        EndDrawing();
+        reload_font(); /* 新出現的中文字要補進字型 */
+        return 1;
+    }
     draw_top_bar(s);
     int flash = s->last_shot_target >= 0 && (int)(GetTime() * 6) % 2 == 0;
     switch (s->phase) {
@@ -2083,6 +2177,7 @@ int gui_frame(App *a)
 void gui_close(void)
 {
     sfx_close();
+    vox_close();
     if (cjk_ok)
         UnloadFont(cjk);
     if (latin_ok)

@@ -11,5 +11,7 @@ int gui_run(App *a, const char *shot_path, const char *font_path);
 int gui_init(const char *shot_path, const char *font_path);
 int gui_frame(App *a);
 void gui_close(void);
+/* 模型展示模式：不顯示遊戲，把所有體素模型放大轉著看（網頁版 ?gallery=1） */
+void gui_set_gallery(int on);
 
 #endif

@@ -39,7 +39,7 @@ else ifeq ($(RAYLIB),1)
 GUI_CFLAGS := $(shell pkg-config --cflags raylib)
 GUI_LIBS   := $(shell pkg-config --libs raylib) -lm
 endif
-GUI_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/gui.o $(BUILD)/client/sfx.o $(BUILD)/client/main_gui.o
+GUI_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/gui.o $(BUILD)/client/sfx.o $(BUILD)/client/voxel.o $(BUILD)/client/main_gui.o
 
 .PHONY: all test asan tsan clean web
 
@@ -59,6 +59,10 @@ $(BUILD)/client/gui.o: client/gui.c
 	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
 
 $(BUILD)/client/sfx.o: client/sfx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
+
+$(BUILD)/client/voxel.o: client/voxel.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(REQ_CFLAGS) $(GUI_CFLAGS) -c $< -o $@
 
@@ -124,7 +128,7 @@ tsan:
 # 先 source ~/emsdk/emsdk_env.sh，raylib 也要先用 PLATFORM=PLATFORM_WEB 編過（見 README）
 EMCC        ?= emcc
 RAYLIB_WEB  := $(LOCAL_RAYLIB)/libraylib.web.a
-WEB_SRC     := common/game.c common/protocol.c client/session.c client/app.c client/bot.c client/gui.c client/sfx.c \
+WEB_SRC     := common/game.c common/protocol.c client/session.c client/app.c client/bot.c client/gui.c client/sfx.c client/voxel.c \
                client/conn_web.c client/main_web.c
 WEB_ASSETS  := $(BUILD)/web_assets
 FONT_CJK    ?= /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
@@ -144,4 +148,4 @@ web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(R
 clean:
 	rm -rf $(BUILD) $(BIN)
 
--include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/sfx.d $(BUILD)/client/main_gui.d
+-include $(COMMON_OBJ:.o=.d) $(SERVER_OBJ:.o=.d) $(CLIENT_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(NET_TEST_OBJ:.o=.d) $(CLI_TEST_OBJ:.o=.d) $(WS_TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/client/gui.d $(BUILD)/client/sfx.d $(BUILD)/client/voxel.d $(BUILD)/client/main_gui.d

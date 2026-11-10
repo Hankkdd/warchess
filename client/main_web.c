@@ -72,6 +72,7 @@ int main(void)
         app.auto_ready = 1;
     app.bot_delay_ms = url_int("delay", 300);
     app.bot_seed = (unsigned)time(NULL);
+    gui_set_gallery(url_int("gallery", 0));
     if (gui_init(NULL, NULL) != 0)
         return 1;
     app_connect(&app, &map, name, url, 0);
