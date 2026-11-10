@@ -359,17 +359,32 @@ static void update_camera(Session *s, float dt)
     zoom_target = fminf(2.5f, fmaxf(0.8f, zoom_target));
     zoom_cur += (zoom_target - zoom_cur) * fminf(1.0f, dt * 10);
     float yr = yaw_cur * DEG2RAD, pr = pitch_cur * DEG2RAD, dist = 30;
+    /* 右鍵（或中鍵）按著拖曳：左右旋轉、上下調俯角 */
     if (on_board && (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsMouseButtonDown(MOUSE_BUTTON_MIDDLE))) {
         Vector2 d = GetMouseDelta();
-        float wpp = CAM_FOVY / zoom_cur / VIEW_H; /* 畫面上一個像素是多少世界單位 */
-        /* 地面上的「畫面右方」和「畫面上方」；往上拖時地面看起來被壓扁，要除以 sin(俯角) */
-        float rx = cosf(yr), rz = -sinf(yr), fx = -sinf(yr), fz = -cosf(yr);
-        pan_x -= (d.x * rx - d.y * fx / sinf(pr)) * wpp;
-        pan_z -= (d.x * rz - d.y * fz / sinf(pr)) * wpp;
+        yaw_target -= d.x * 0.4f;
+        pitch_target = fminf(85.0f, fmaxf(25.0f, pitch_target + d.y * 0.25f));
+        yaw_cur = yaw_target; /* 拖曳時直接跟手，不要延遲 */
+        pitch_cur = pitch_target;
+        yr = yaw_cur * DEG2RAD;
+        pr = pitch_cur * DEG2RAD;
+    }
+    /* WASD 平移：W 往畫面上方、D 往畫面右方，速度跟縮放成反比 */
+    {
+        float mx = (float)(IsKeyDown(KEY_D) - IsKeyDown(KEY_A));
+        float my = (float)(IsKeyDown(KEY_W) - IsKeyDown(KEY_S));
+        if (mx != 0 || my != 0) {
+            float sp = 7.0f / zoom_cur * dt;
+            float rx = cosf(yr), rz = -sinf(yr), fx = -sinf(yr), fz = -cosf(yr); /* 地面上的畫面右方、畫面上方 */
+            pan_x += (mx * rx + my * fx) * sp;
+            pan_z += (mx * rz + my * fz) * sp;
+        }
     }
     if (IsKeyPressed(KEY_R)) { /* 重設視角 */
         zoom_target = ZOOM0;
         pan_x = pan_z = 0;
+        pitch_target = CAM_PITCH;
+        yaw_target = CAM_YAW0 + (s->seat == 1 ? 180.0f : 0.0f);
     }
     pan_x = fminf(MAP_W / 2.0f, fmaxf(-MAP_W / 2.0f, pan_x));
     pan_z = fminf(MAP_H / 2.0f, fmaxf(-MAP_H / 2.0f, pan_z));
@@ -1385,7 +1400,7 @@ static void draw_board(Session *s, int flash)
     draw_dice_panel(s);
     draw_round_banner(s);
     draw_objective_tip(s);
-    text("← → 旋轉  ↑ ↓ 俯角  滾輪縮放  右鍵拖曳平移  R 重設", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
+    text("WASD 平移  右鍵拖曳旋轉  滾輪縮放  R 重設", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
 /* 照現在的站位，這回合結束時各方會佔幾個據點 */
