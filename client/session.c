@@ -364,6 +364,15 @@ void session_create_room(Session *s)
     send_cmd(s, (Cmd){.type = CMD_CREATE_ROOM});
 }
 
+void session_create_ai_room(Session *s)
+{
+    if (s->phase != PH_LOBBY) {
+        set_status(s, "要在大廳才能開房");
+        return;
+    }
+    send_cmd(s, (Cmd){.type = CMD_CREATE_AI_ROOM});
+}
+
 void session_join_room(Session *s, int room_id)
 {
     if (s->phase != PH_LOBBY) {

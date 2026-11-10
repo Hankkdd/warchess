@@ -62,6 +62,9 @@ struct Room {
     Match match;
     unsigned dice_seed;
     long long turn_deadline_ms; /* 這次啟動的期限；0 表示不計時 */
+    int ai_seat;                /* 對電腦的房：bot 坐哪一席；-1 表示沒有 */
+    long long ai_next_ms;       /* bot 下一步的時間（每步之間停一下，玩家才看得清楚） */
+    unsigned ai_seed;
     Room *next;
 };
 
@@ -74,10 +77,11 @@ typedef struct {
     int heartbeat_timeout; /* 秒；0 表示不檢查（方便用 nc 手動測） */
     int turn_limit;        /* 每次啟動的秒數；0 表示不計時 */
     int grace;             /* 對局中斷線保留席位的秒數；0 表示直接判負 */
+    int ai_delay_ms;       /* 對電腦時 bot 每步的間隔；0 表示馬上下（測試用） */
     Map map;
 } Lobby;
 
-void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace);
+void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace, int ai_delay_ms);
 
 /* 新連線：登記到大廳並啟動它的 writer thread；ws 表示是 WebSocket 連線 */
 Client *client_new(Lobby *L, int fd, int ws);

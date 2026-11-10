@@ -14,6 +14,7 @@ typedef struct {
 
     /* 自動操作：方便一個人測試或展示 */
     int auto_create;  /* 進大廳就開房 */
+    int auto_ai;      /* 進大廳就開一間對電腦的房 */
     int auto_join;    /* 進大廳就加入這間房（> 0 才有效） */
     int auto_ready;   /* 對手進房就按準備 */
     int bot;          /* 輪到自己時由 bot 自動下 */

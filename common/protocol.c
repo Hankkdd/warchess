@@ -133,6 +133,7 @@ static const char *CMD_NAMES[] = {
     [CMD_HELLO] = "HELLO",
     [CMD_RECONNECT] = "RECONNECT",
     [CMD_CREATE_ROOM] = "CREATE_ROOM",
+    [CMD_CREATE_AI_ROOM] = "CREATE_AI_ROOM",
     [CMD_JOIN_ROOM] = "JOIN_ROOM",
     [CMD_READY] = "READY",
     [CMD_ACTIVATE] = "ACTIVATE",

@@ -9,7 +9,7 @@ REQ_LDFLAGS := -pthread
 BUILD   := build
 BIN     := bin
 COMMON_OBJ := $(BUILD)/common/game.o $(BUILD)/common/protocol.o
-SERVER_OBJ := $(BUILD)/server/match.o $(BUILD)/server/outbox.o $(BUILD)/server/lobby.o $(BUILD)/server/ws.o $(BUILD)/server/main.o
+SERVER_OBJ := $(BUILD)/server/match.o $(BUILD)/server/outbox.o $(BUILD)/server/lobby.o $(BUILD)/server/ws.o $(BUILD)/client/bot.o $(BUILD)/server/main.o
 CLIENT_CORE := $(BUILD)/client/conn.o $(BUILD)/client/session.o $(BUILD)/client/app.o $(BUILD)/client/bot.o
 CLIENT_OBJ := $(CLIENT_CORE) $(BUILD)/client/tui.o $(BUILD)/client/main.o
 TEST_OBJ   := $(BUILD)/server/match.o $(BUILD)/client/bot.o $(BUILD)/tests/test_game.o
@@ -122,14 +122,14 @@ FONT_LATIN  ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 
 web: web/warchess.js
 
-web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(RAYLIB_WEB)
+web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(RAYLIB_WEB) Makefile
 	@mkdir -p $(WEB_ASSETS)/assets $(WEB_ASSETS)/maps
 	cp maps/map01.txt $(WEB_ASSETS)/maps/
 	cp $(FONT_CJK) $(WEB_ASSETS)/assets/font_cjk.ttf
 	cp $(FONT_LATIN) $(WEB_ASSETS)/assets/font_latin.ttf
 	$(EMCC) -std=c11 -O2 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -DPLATFORM_WEB -DUSE_RAYLIB \
 	    -Icommon -Iclient -I$(LOCAL_RAYLIB) $(WEB_SRC) $(RAYLIB_WEB) -o $@ \
-	    -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 -lwebsocket.js --preload-file $(WEB_ASSETS)@/
+	    -sUSE_GLFW=3 -sASYNCIFY -sALLOW_MEMORY_GROWTH=1 -lwebsocket.js --preload-file $(WEB_ASSETS)@/
 
 clean:
 	rm -rf $(BUILD) $(BIN)

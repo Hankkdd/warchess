@@ -1,7 +1,9 @@
 /* main_web.c — 網頁版進入點（Emscripten）
  *
  * 網頁由 server 的網頁 port 提供（http://主機:9528/），所以直接連回同一個主機的 /ws。
- * 暱稱從網址的 ?name= 拿；沒有就跳出對話框問。瀏覽器不能跑 while 迴圈，
+ * 暱稱從網址的 ?name= 拿；沒有就跳出對話框問。其他網址參數（跟原生版的命令列選項一樣）：
+ *   ?ai=1 自動開一間對電腦的房、?create=1 自動開房、?join=房號 自動加入、?ready=1 自動準備、?bot=1 交給 bot 下、?delay=毫秒
+ * 瀏覽器不能跑 while 迴圈，
  * 改用 emscripten_set_main_loop 讓瀏覽器每一幀呼叫一次 gui_frame。
  */
 #include <ctype.h>
@@ -17,6 +19,14 @@
 
 static App app;
 static Map map;
+
+static int url_int(const char *key, int def)
+{
+    char js[160];
+    snprintf(js, sizeof(js), "new URLSearchParams(location.search).get('%s') || ''", key);
+    const char *v = emscripten_run_script_string(js);
+    return *v ? atoi(v) : def;
+}
 
 static void frame(void)
 {
@@ -51,7 +61,14 @@ int main(void)
     snprintf(url, sizeof(url), "%s",
              emscripten_run_script_string("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'"));
 
-    app.bot_delay_ms = 300;
+    app.auto_ai = url_int("ai", 0);
+    app.auto_create = url_int("create", 0);
+    app.auto_join = url_int("join", 0);
+    app.auto_ready = url_int("ready", 0);
+    app.bot = url_int("bot", 0);
+    if (app.bot || app.auto_ai)
+        app.auto_ready = 1;
+    app.bot_delay_ms = url_int("delay", 300);
     app.bot_seed = (unsigned)time(NULL);
     if (gui_init(NULL, NULL) != 0)
         return 1;

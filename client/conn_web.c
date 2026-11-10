@@ -43,7 +43,10 @@ static EM_BOOL on_message(int type, const EmscriptenWebSocketMessageEvent *e, vo
 {
     (void)type;
     Conn *c = ud;
-    if (linebuf_push(&c->lb, (const char *)e->data, e->numBytes) != 0) {
+    uint32_t n = e->numBytes;
+    if (e->isText && n > 0 && e->data[n - 1] == '\0')
+        n--; /* Emscripten 給文字訊息時，長度包含結尾的 '\0'，不能放進拆行緩衝區 */
+    if (linebuf_push(&c->lb, (const char *)e->data, n) != 0) {
         c->closed = 1;
         return EM_TRUE;
     }

@@ -3,6 +3,7 @@
  * 用法：./bin/client [選項] [host] [port]
  *   -n 名字     暱稱（英數字，預設 Player）
  *   -c          進大廳就自動開房
+ *   -A          進大廳就自動開一間對電腦的房
  *   -j 房號     進大廳就自動加入這間房
  *   -r          對手進房就自動按準備
  *   -b          bot 自動下（隱含 -r）
@@ -44,10 +45,11 @@ int main(int argc, char *argv[])
     int text = 0;
 
     int opt;
-    while ((opt = getopt(argc, argv, "n:cj:rbd:xts:f:")) != -1) {
+    while ((opt = getopt(argc, argv, "n:cAj:rbd:xts:f:")) != -1) {
         switch (opt) {
         case 'n': name = optarg; break;
         case 'c': app.auto_create = 1; break;
+        case 'A': app.auto_ai = 1; app.auto_ready = 1; break;
         case 'j': app.auto_join = atoi(optarg); break;
         case 'r': app.auto_ready = 1; break;
         case 'b': app.bot = 1; app.auto_ready = 1; break;

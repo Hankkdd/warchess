@@ -104,6 +104,7 @@ static void help(void)
 {
     printf("指令：\n"
            "  create             開房\n"
+           "  ai                 對電腦\n"
            "  join <房號>         加入房間\n"
            "  ready              準備\n"
            "  a <隊員>            啟動隊員（例如 a 0）\n"
@@ -131,6 +132,8 @@ static void handle_input(App *a, char *line)
         help();
     else if (!strcmp(cmd, "create"))
         session_create_room(s);
+    else if (!strcmp(cmd, "ai"))
+        session_create_ai_room(s);
     else if (!strcmp(cmd, "join") && sscanf(line, "%*s %d", &p1) == 1)
         session_join_room(s, p1);
     else if (!strcmp(cmd, "ready"))

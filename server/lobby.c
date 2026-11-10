@@ -1,5 +1,6 @@
 #include "lobby.h"
 #include "ws.h"
+#include "bot.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@
 
 #define LOG(...) (fprintf(stderr, "[server] " __VA_ARGS__), fputc('\n', stderr))
 
-void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace)
+void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace, int ai_delay_ms)
 {
     memset(L, 0, sizeof(*L));
     pthread_mutex_init(&L->mu, NULL);
@@ -19,6 +20,7 @@ void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit,
     L->heartbeat_timeout = heartbeat_timeout;
     L->turn_limit = turn_limit;
     L->grace = grace;
+    L->ai_delay_ms = ai_delay_ms;
     L->map = *map;
 }
 
@@ -83,6 +85,14 @@ static void send_timer(Lobby *L, Room *r, Client *c)
         return;
     long long left = (r->turn_deadline_ms - now_ms() + 999) / 1000;
     send_srv(c, &(SrvMsg){.type = SM_TIMER, .limit = L->turn_limit, .seconds = left < 0 ? 0 : (int)left});
+}
+
+#define AI_NAME "Bot"
+
+/* 這一席有人（真人或 bot） */
+static int seat_taken(const Room *r, int s)
+{
+    return r->seats[s] || r->ai_seat == s;
 }
 
 static int room_empty(const Room *r)
@@ -184,7 +194,7 @@ static void unlink_room(Lobby *L, Room *r)
         }
 }
 
-static void do_create(Lobby *L, Client *c)
+static void do_create(Lobby *L, Client *c, int vs_ai)
 {
     if (c->room) {
         client_send_err(c, E_BAD_STATE, "already_in_room");
@@ -198,6 +208,12 @@ static void do_create(Lobby *L, Client *c)
     pthread_mutex_init(&r->mu, NULL);
     r->state = ROOM_WAITING;
     r->seats[0] = c;
+    r->ai_seat = -1;
+    if (vs_ai) {
+        r->ai_seat = 1;
+        r->ready[1] = 1; /* bot 一直都是準備好的 */
+        r->ai_seed = (unsigned)time(NULL) ^ (unsigned)c->id * 2246822519u;
+    }
 
     pthread_mutex_lock(&L->mu);
     r->id = L->next_room_id++;
@@ -207,8 +223,13 @@ static void do_create(Lobby *L, Client *c)
     c->seat = 0;
     pthread_mutex_unlock(&L->mu);
 
-    LOG("%s 開了房間 %d", c->name, r->id);
+    LOG("%s 開了房間 %d%s", c->name, r->id, vs_ai ? "（對電腦）" : "");
     send_srv(c, &(SrvMsg){.type = SM_ROOM_JOINED, .room_id = r->id, .seat = 0});
+    if (vs_ai) {
+        SrvMsg pj = {.type = SM_PLAYER_JOINED};
+        strcpy(pj.name, AI_NAME);
+        send_srv(c, &pj);
+    }
 }
 
 static void do_join(Lobby *L, Client *c, int room_id)
@@ -227,7 +248,7 @@ static void do_join(Lobby *L, Client *c, int room_id)
         return;
     }
     pthread_mutex_lock(&r->mu);
-    int seat = !r->seats[0] ? 0 : !r->seats[1] ? 1 : -1;
+    int seat = !seat_taken(r, 0) ? 0 : !seat_taken(r, 1) ? 1 : -1;
     if (r->state != ROOM_WAITING || seat < 0) {
         pthread_mutex_unlock(&r->mu);
         pthread_mutex_unlock(&L->mu);
@@ -266,16 +287,19 @@ static void do_ready(Client *c, Lobby *L)
         return;
     }
     r->ready[c->seat] = 1;
-    if (r->seats[0] && r->seats[1] && r->ready[0] && r->ready[1]) {
+    if (seat_taken(r, 0) && seat_taken(r, 1) && r->ready[0] && r->ready[1]) {
         r->dice_seed = (unsigned)time(NULL) ^ ((unsigned)r->id * 2654435761u);
         match_start(&r->match, &L->map, roll_rand_r, &r->dice_seed);
         r->state = ROOM_PLAYING;
         reset_turn_timer(L, r);
         for (int s = 0; s < NUM_SEATS; s++) {
+            if (!r->seats[s])
+                continue; /* bot 的席位 */
             send_snapshot(r->seats[s], &r->match.g);
             send_timer(L, r, r->seats[s]);
         }
-        LOG("房間 %d 開戰：%s vs %s", r->id, r->seats[0]->name, r->seats[1]->name);
+        LOG("房間 %d 開戰：%s vs %s", r->id, r->seats[0] ? r->seats[0]->name : AI_NAME,
+            r->seats[1] ? r->seats[1]->name : AI_NAME);
     }
     pthread_mutex_unlock(&r->mu);
 }
@@ -374,8 +398,11 @@ static void leave_room(Lobby *L, Client *c, const char *reason, OverReason over)
         }
     }
     r->seats[c->seat] = NULL;
-    if (!keep)
+    if (!keep) {
         r->ready[0] = r->ready[1] = 0;
+        if (r->ai_seat >= 0)
+            r->ready[r->ai_seat] = 1;
+    }
     broadcast_events(r, &out); /* 這時只剩對手在房裡 */
     if (out.n > 0)
         after_events(L, r);
@@ -431,7 +458,10 @@ static void do_reconnect(Lobby *L, Client *c, const Cmd *cmd)
             send_srv(c, &w);
             send_srv(c, &(SrvMsg){.type = SM_ROOM_JOINED, .room_id = r->id, .seat = s});
             Client *other = r->seats[1 - s];
-            const char *other_name = other ? other->name : r->reserve[1 - s].active ? r->reserve[1 - s].name : NULL;
+            const char *other_name = other                       ? other->name
+                                     : r->ai_seat == 1 - s       ? AI_NAME
+                                     : r->reserve[1 - s].active ? r->reserve[1 - s].name
+                                                                 : NULL;
             if (other_name) {
                 SrvMsg pj = {.type = SM_PLAYER_JOINED};
                 snprintf(pj.name, sizeof(pj.name), "%s", other_name);
@@ -497,7 +527,10 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
         client_send_err(c, E_BAD_STATE, "already_hello");
         break;
     case CMD_CREATE_ROOM:
-        do_create(L, c);
+        do_create(L, c, 0);
+        break;
+    case CMD_CREATE_AI_ROOM:
+        do_create(L, c, 1);
         break;
     case CMD_JOIN_ROOM:
         do_join(L, c, cmd.room_id);
@@ -575,6 +608,35 @@ static void expire_reservations(Lobby *L, Room *r, long long now)
     }
 }
 
+/* 對電腦：輪到 bot 就下一步（每步間隔 ai_delay_ms；0 表示一路下到換人）。拿著房間鎖呼叫 */
+static void ai_step(Lobby *L, Room *r, long long now)
+{
+    if (r->ai_seat < 0 || r->state != ROOM_PLAYING)
+        return;
+    for (int guard = 0; guard < 64; guard++) {
+        GameState *g = &r->match.g;
+        if (g->over || g->turn_seat != r->ai_seat || bot_waiting_for_server(g)) {
+            r->ai_next_ms = 0;
+            return;
+        }
+        if (r->ai_next_ms == 0)
+            r->ai_next_ms = now + L->ai_delay_ms; /* 剛輪到 bot：先停一下 */
+        if (now < r->ai_next_ms)
+            return;
+        Cmd c = bot_pick(g, &r->ai_seed);
+        EventList out;
+        if (match_command(&r->match, r->ai_seat, &c, &out) != OK) {
+            /* 照理不會發生（bot 只挑合法的動作）；保險起見直接結束這次啟動 */
+            match_timeout(&r->match, &out);
+        }
+        broadcast_events(r, &out);
+        after_events(L, r);
+        r->ai_next_ms = now + L->ai_delay_ms;
+        if (L->ai_delay_ms > 0)
+            return;
+    }
+}
+
 void lobby_tick(Lobby *L)
 {
     long now = (long)time(NULL);
@@ -590,6 +652,7 @@ void lobby_tick(Lobby *L)
         Room *r = *pp;
         pthread_mutex_lock(&r->mu);
         expire_reservations(L, r, ms);
+        ai_step(L, r, ms);
         if (r->state == ROOM_PLAYING && r->turn_deadline_ms > 0 && ms >= r->turn_deadline_ms) {
             EventList out;
             match_timeout(&r->match, &out);

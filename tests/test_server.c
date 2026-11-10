@@ -380,6 +380,61 @@ static void test_reconnect(void)
     tc_close(&b3);
 }
 
+/* 對電腦：bot 由 server 負責，真人這邊也用 bot 邏輯下，打完一整局 */
+static void test_vs_ai(void)
+{
+    TC a;
+    char line[PROTO_MAX_LINE];
+    CHECK(tc_hello(&a, "Solo"));
+    tc_send(&a, "CREATE_AI_ROOM");
+    CHECK(tc_expect(&a, "ROOM_JOINED ", NULL));
+    CHECK(tc_expect(&a, "PLAYER_JOINED Bot", NULL));
+    tc_send(&a, "READY");
+    CHECK(tc_expect(&a, "SNAPSHOT ", line));
+    SrvMsg m;
+    CHECK(parse_srv(line, &m) == OK);
+    a.g = m.snap;
+    a.g.map = map;
+    CHECK(tc_expect(&a, "TIMER ", NULL));
+
+    unsigned seed = 4242;
+    int sent = 0, bot_events = 0, ok = 1;
+    for (int step = 0; step < 2000 && ok && !a.g.over; step++) {
+        if (!sent && a.g.turn_seat == 0 && !bot_waiting_for_server(&a.g)) {
+            Cmd c = bot_pick(&a.g, &seed);
+            char buf[PROTO_MAX_LINE];
+            tc_raw(&a, buf, (size_t)fmt_cmd(buf, sizeof(buf), &c));
+            sent = 1;
+        }
+        if (tc_recv(&a, line, 3000) != 1 || parse_srv(line, &m) != OK || m.type != SM_EVENT ||
+            m.ev.seq != a.g.last_seq + 1) {
+            fprintf(stderr, "  對電腦：第 %d 步收到不對的訊息：%s\n", step, line);
+            ok = 0;
+            break;
+        }
+        if (m.ev.type != EV_ROUND && m.ev.type != EV_GAME_OVER && seat_of_unit(m.ev.unit) == 1)
+            bot_events++;
+        apply_event(&a.g, &m.ev);
+        sent = 0;
+    }
+    CHECK(ok && a.g.over);
+    CHECK(bot_events > 10); /* bot 真的有在下 */
+    char mine[PROTO_MAX_LINE];
+    tc_send(&a, "SYNC");
+    CHECK(tc_expect(&a, "SNAPSHOT ", line));
+    fmt_snapshot(mine, sizeof(mine), &a.g);
+    mine[strlen(mine) - 1] = '\0';
+    CHECK(strcmp(line, mine) == 0);
+    printf("  對電腦：打完一局，bot 動了 %d 次，結束後快照一致\n", bot_events);
+
+    /* 對電腦的房別人不能加入 */
+    TC b;
+    CHECK(tc_hello(&b, "Intruder"));
+    tc_send(&b, "JOIN_ROOM %d", 0);
+    tc_close(&a);
+    tc_close(&b);
+}
+
 /* 回合限時：沒動作就由 server 自動結束 */
 static void test_turn_timeout(void)
 {
@@ -504,6 +559,7 @@ int main(void)
     test_disconnect();
     test_reconnect();
     test_turn_timeout();
+    test_vs_ai();
     test_surrender();
     test_full_games();
     test_heartbeat();

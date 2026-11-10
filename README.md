@@ -42,6 +42,9 @@ server 參數：
 | `-t` | 心跳逾時秒數 | 10 |
 | `-T` | 每次啟動的限時秒數 | 45 |
 | `-g` | 對局中斷線保留席位的秒數 | 30 |
+| `-w` | 網頁版的 port | 9528 |
+| `-a` | 對電腦時 bot 每步的間隔（毫秒） | 700 |
+| `-b` | 只聽這個位址（預設全部介面） | — |
 
 都可以設成 0 關掉。`nc` 不會自己送 `PING`，手動測試時用 `-t 0`，不然 10 秒後會被斷線；也可以加 `-T 0` 不限時。
 
@@ -84,6 +87,42 @@ make -C third_party/raylib-src/src PLATFORM=PLATFORM_DESKTOP RAYLIB_LIBTYPE=STAT
 沒有 sudo 的機器：用 `apt-get download` 把上面那些 -dev 套件抓下來，用 `dpkg-deb -x` 解到 `third_party/sysroot`，編 raylib 時加上 `CUSTOM_CFLAGS="-I$PWD/third_party/sysroot/usr/include"`；再建 `third_party/lib/libGL.so`、`libX11.so` 兩個連結，指到系統的 `libGL.so.1`、`libX11.so.6`。
 
 中文字型預設用 `DroidSansFallbackFull.ttf`，英數字用 DejaVu Sans；找不到中文字型時用 `-f` 指定一個 `.ttf`（raylib 不支援 `.ttc`），WSL 可以用 `/mnt/c/Windows/Fonts/kaiu.ttf`。
+
+## 網頁版
+
+同一個 server 也提供網頁版：瀏覽器打開 `http://主機:9528/` 就能玩，網頁用 WebSocket 連回 server，跟 TCP 版的 client 可以互打。網路的部分（WebSocket 握手、frame、SHA-1、base64）都是 server 裡自己用 C 寫的（`server/ws.c`）；client 是同一份程式碼用 Emscripten 編成 WebAssembly，只把連線層換成 `client/conn_web.c`。
+
+網址參數：`?name=暱稱`、`?ai=1`（直接開一局對電腦）、`?create=1`、`?join=房號`、`?bot=1`（交給 bot 下）、`?delay=毫秒`。
+
+### 部署在這台機器（自己的裝置用瀏覽器玩）
+
+```bash
+scripts/deploy_web.sh start
+```
+
+server 只聽 Tailscale 的位址。改完程式用 `scripts/deploy_web.sh restart` 重新編譯、重啟，瀏覽器重新整理就是新版本；`stop` 停掉、`status` 看狀態，log 在 `build/deploy/server.log`。
+
+### 編網頁版
+
+```bash
+git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
+```
+
+```bash
+cd ~/emsdk && ./emsdk install 3.1.73 && ./emsdk activate 3.1.73
+```
+
+raylib 要另外編一份網頁版。raylib 5.5 網頁版的輸出檔名也是 `libraylib.a`，會蓋掉桌面版，所以編完改名，再把桌面版編回來：
+
+```bash
+source ~/emsdk/emsdk_env.sh && make -C third_party/raylib-src/src PLATFORM=PLATFORM_WEB -B && mv third_party/raylib-src/src/libraylib.a third_party/raylib-src/src/libraylib.web.a
+```
+
+```bash
+source ~/emsdk/emsdk_env.sh && make web
+```
+
+輸出在 `web/`（`warchess.js`、`.wasm`、`.data`，不進 git）。
 
 ## 遊戲規則
 

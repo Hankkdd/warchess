@@ -37,7 +37,8 @@ pid_t spawn_server(int heartbeat, int turn_limit, int grace, const char *log_pat
     if (pid == 0) {
         if (!freopen(log_path, "w", stderr))
             _exit(127);
-        execl("./bin/server", "server", "-t", hb, "-T", tl, "-g", gr, "-w", wp, ps, (char *)NULL);
+        /* -a 0：對電腦時 bot 不停頓，測試才不會跑很久 */
+        execl("./bin/server", "server", "-t", hb, "-T", tl, "-g", gr, "-w", wp, "-a", "0", ps, (char *)NULL);
         _exit(127);
     }
     for (int i = 0; i < 50; i++) {

@@ -3,6 +3,7 @@
  * 用法：./bin/server [-t 心跳逾時秒數] [-T 回合限時秒數] [-g 斷線保留秒數] [-w 網頁 port] [-b 位址] [-m 地圖檔] [port]
  *   -t 0 關掉心跳檢查，方便用 nc 手動測（nc 不會自己送 PING）
  *   -T 0 不限時；-g 0 斷線直接判負
+ *   -a 對電腦時 bot 每步的間隔（毫秒，預設 700）
  *   -b 只聽這個位址（預設全部介面），例如部署時只開在 Tailscale 上
  *   -w 網頁版用的 port（預設 9528，0 表示不開）：瀏覽器打開 http://主機:9528/ 拿網頁，
  *      網頁再用 ws://主機:9528/ws 連回來；兩個 port 用 select() 一起等
@@ -243,15 +244,17 @@ int main(int argc, char *argv[])
     int turn_limit = TURN_SECONDS;
     int grace = DEFAULT_GRACE;
     int web_port = DEFAULT_WEB_PORT;
+    int ai_delay = 700;
     const char *map_path = "maps/map01.txt";
     int opt;
-    while ((opt = getopt(argc, argv, "t:T:g:w:b:m:")) != -1) {
+    while ((opt = getopt(argc, argv, "t:T:g:w:b:a:m:")) != -1) {
         switch (opt) {
         case 't': heartbeat = atoi(optarg); break;
         case 'T': turn_limit = atoi(optarg); break;
         case 'g': grace = atoi(optarg); break;
         case 'w': web_port = atoi(optarg); break;
         case 'b': bind_addr = optarg; break;
+        case 'a': ai_delay = atoi(optarg); break;
         case 'm': map_path = optarg; break;
         default:
             fprintf(stderr, "用法：%s [-t 心跳逾時秒數] [-T 回合限時秒數] [-g 斷線保留秒數] [-w 網頁 port] [-b 位址] [-m 地圖檔] [port]\n",
@@ -268,7 +271,7 @@ int main(int argc, char *argv[])
     }
 
     signal(SIGPIPE, SIG_IGN);
-    lobby_init(&lobby, &map, heartbeat, turn_limit, grace);
+    lobby_init(&lobby, &map, heartbeat, turn_limit, grace, ai_delay);
 
     int lfd = listen_on(port);
     if (lfd < 0)

@@ -711,8 +711,10 @@ static void lobby_ui(Session *s)
 {
     float cx = BOARD_X + VIEW_W / 2.0f;
     text("1v1 線上小隊戰術", cx - text_w("1v1 線上小隊戰術", 28) / 2, BOARD_Y + 60, 28, TEXT);
-    if (button("開房間", (Rectangle){cx - 120, BOARD_Y + 140, 240, 52}, s->phase == PH_LOBBY))
+    if (button("開房間（等人加入）", (Rectangle){cx - 120, BOARD_Y + 120, 240, 52}, s->phase == PH_LOBBY))
         session_create_room(s);
+    if (button("對電腦", (Rectangle){cx - 120, BOARD_Y + 184, 240, 52}, s->phase == PH_LOBBY))
+        session_create_ai_room(s);
 
     /* 房號輸入 */
     int key;
@@ -725,11 +727,11 @@ static void lobby_ui(Session *s)
     if (IsKeyPressed(KEY_BACKSPACE) && room_input[0])
         room_input[strlen(room_input) - 1] = '\0';
 
-    Rectangle box = {cx - 120, BOARD_Y + 230, 120, 52};
+    Rectangle box = {cx - 120, BOARD_Y + 268, 120, 52};
     DrawRectangleRounded(box, 0.2f, 6, (Color){50, 52, 60, 255});
     text(room_input[0] ? room_input : "房號", box.x + 14, box.y + 14, 24, room_input[0] ? TEXT : DIM);
     int can_join = s->phase == PH_LOBBY && room_input[0];
-    if (button("加入", (Rectangle){cx + 10, BOARD_Y + 230, 110, 52}, can_join) ||
+    if (button("加入", (Rectangle){cx + 10, BOARD_Y + 268, 110, 52}, can_join) ||
         (can_join && IsKeyPressed(KEY_ENTER)))
         session_join_room(s, atoi(room_input));
 }

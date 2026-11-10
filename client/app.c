@@ -122,7 +122,10 @@ void app_pump(App *a)
     }
 
     if (s->phase == PH_LOBBY && !a->did_auto_room) {
-        if (a->auto_create) {
+        if (a->auto_ai) {
+            session_create_ai_room(s);
+            a->did_auto_room = 1;
+        } else if (a->auto_create) {
             session_create_room(s);
             a->did_auto_room = 1;
         } else if (a->auto_join > 0) {

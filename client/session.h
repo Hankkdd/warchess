@@ -77,6 +77,7 @@ int session_time_left(const Session *s);
 
 /* 大廳與房間 */
 void session_create_room(Session *s);
+void session_create_ai_room(Session *s); /* 對電腦 */
 void session_join_room(Session *s, int room_id);
 void session_ready(Session *s);
 void session_leave(Session *s);

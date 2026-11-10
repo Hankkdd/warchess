@@ -42,6 +42,7 @@ typedef enum {
     CMD_HELLO = 0,
     CMD_RECONNECT,
     CMD_CREATE_ROOM,
+    CMD_CREATE_AI_ROOM, /* 開一間對電腦的房：席位 1 由 server 上的 bot 負責 */
     CMD_JOIN_ROOM,
     CMD_READY,
     CMD_ACTIVATE,
