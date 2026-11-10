@@ -10,6 +10,7 @@
 static const char *DIR_NAME[8] = {"south", "south-east", "east", "north-east", "north", "north-west", "west", "south-west"};
 
 static const char *SPRITE_DIR[UNIT_TYPE_COUNT] = {
+    [U_SWORDSMAN] = "kg_swordsman", [U_LONGBOW] = "kg_longbow", [U_PRIEST] = "kg_priest", [U_RANGER] = "kg_ranger",
     [U_DW_SHIELD] = "dw_shield",   [U_DW_CAPTAIN] = "dw_captain",     [U_DW_GUNNER] = "dw_gunner",
     [U_DW_RUNESMITH] = "dw_crossbow", [U_DW_BERSERKER] = "dw_berserker",
 };
@@ -115,6 +116,16 @@ void sprites_close(void)
     if (shader_ok)
         UnloadShader(cutout);
     shader_ok = 0;
+}
+
+float sprites_height(UnitType t)
+{
+    switch (t) {
+    case U_DW_SHIELD: case U_DW_CAPTAIN: case U_DW_GUNNER: case U_DW_RUNESMITH: case U_DW_BERSERKER:
+        return 0.74f; /* 矮人比較矮 */
+    default:
+        return 0.9f;
+    }
 }
 
 int sprites_has(UnitType t)

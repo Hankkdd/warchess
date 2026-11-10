@@ -1,0 +1,11 @@
+{
+  "character_id": "0f2c21c4-5fc8-4da0-858a-d3c7c2d3fd44",
+  "description": "a crusader archer, steel kettle helmet, chainmail with steel shoulder plate, bright magenta tabard with a large black cross, drawing a very tall longbow taller than himself, quiver of arrows on back, battle-worn gritty crusader knight style, dark steel and silver armor with gold accents",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "preset",
+    "name": "heroic"
+  }
+}

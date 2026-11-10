@@ -1,0 +1,11 @@
+{
+  "character_id": "f143cb4d-ffbf-47da-9f53-f5960363319b",
+  "description": "a crusader war priest, steel great helm with gold trim, long flowing bright magenta robe with a large black cross, golden eagle-head shoulder pauldron, holding a tall golden cross staff that glows, holy book chained to belt, battle-worn gritty crusader knight style, dark steel and silver armor with gold accents",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "preset",
+    "name": "heroic"
+  }
+}

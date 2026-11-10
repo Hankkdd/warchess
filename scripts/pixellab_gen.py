@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--balance", action="store_true")
     ap.add_argument("--character", help="已經生成過的 character_id：不重新生成，只下載")
     ap.add_argument("--dwarf", action="store_true", help="矮人的身形：腿短、肩和臀很寬、頭大一點")
+    ap.add_argument("--preset", help="內建的身形比例：default、chibi、cartoon、stylized、realistic_male、realistic_female、heroic")
     a = ap.parse_args()
     if a.balance or not a.name:
         print(json.dumps(call("GET", "/balance")))
@@ -57,6 +58,8 @@ def main():
             "outline": "single color black outline", "shading": "medium shading", "detail": "medium detail"}
     if a.seed is not None:
         body["seed"] = a.seed
+    if a.preset:
+        body["proportions"] = {"type": "preset", "name": a.preset}
     if a.dwarf:
         body["proportions"] = {"type": "custom", "head_size": 1.3, "arms_length": 0.85, "legs_length": 0.55,
                                "shoulder_width": 1.6, "hip_width": 1.7}

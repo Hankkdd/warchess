@@ -1,0 +1,11 @@
+{
+  "character_id": "a3fefec6-4771-4a41-b7e2-d790c4f4aaa7",
+  "description": "a crusader knight swordsman, closed steel great helm with narrow eye slit and a small cross, one golden eagle-head shoulder pauldron, steel plate armor, bright magenta tabard with a large black cross, longsword in right hand, kite shield with a golden cross in left hand, battle-worn gritty crusader knight style, dark steel and silver armor with gold accents",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "preset",
+    "name": "heroic"
+  }
+}

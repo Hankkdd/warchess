@@ -14,6 +14,7 @@
 void sprites_init(const Color team[NUM_SEATS]); /* 要在 InitWindow 之後呼叫；找不到圖的兵種就用別的造型 */
 void sprites_close(void);
 int sprites_has(UnitType t);
+float sprites_height(UnitType t); /* 這個兵種在世界座標裡大約多高（矮人矮一點） */
 /* base 是腳底的位置；yaw 是單位面向（度，0 = 面向 +x）；height 是角色在世界座標裡大約多高 */
 void sprites_draw(UnitType t, int seat, Camera3D cam, Vector3 base, float yaw, float height, Color tint);
 

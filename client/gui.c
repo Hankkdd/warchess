@@ -577,7 +577,7 @@ static void draw_unit3d(Session *s, int i, int flash)
         if (flash)
             tint = (Color){255, 150, 150, 255};
         if (sprites_has(u->type))
-            sprites_draw(u->type, u->owner_seat, cam, p, yaw, 0.74f, tint);
+            sprites_draw(u->type, u->owner_seat, cam, p, yaw, sprites_height(u->type), tint);
         else
             vox_draw(u->type, u->owner_seat, p, yaw, 1.0f, tint);
         return;
@@ -1142,7 +1142,7 @@ static void draw_overlay2d(Session *s)
         if (!unit_alive(u))
             continue;
         Vector3 b = unit_base(g, i);
-        float lh = sprites_has(u->type) ? 0.9f : vox_has(u->type) ? fminf(vox_height(u->type), 1.15f) + 0.12f : 0.95f * UNIT_SCALE;
+        float lh = sprites_has(u->type) ? sprites_height(u->type) + 0.16f : vox_has(u->type) ? fminf(vox_height(u->type), 1.15f) + 0.12f : 0.95f * UNIT_SCALE;
         Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + lh, b.z}, cam, VIEW_W, VIEW_H);
         p.x += BOARD_X;
         p.y += BOARD_Y;
@@ -2116,7 +2116,7 @@ static void draw_gallery(void)
             DrawCylinder(p, 0.36f, 0.38f, 0.035f, 24, ColorBrightness(SEAT_COLOR[seat], -0.2f));
             p.y += 0.035f;
             if (sprites_has((UnitType)types[k]))
-                sprites_draw((UnitType)types[k], seat, c, p, yaw + seat * 180, 0.74f, WHITE);
+                sprites_draw((UnitType)types[k], seat, c, p, yaw + seat * 180, sprites_height((UnitType)types[k]), WHITE);
             else
                 vox_draw((UnitType)types[k], seat, p, yaw + seat * 180, 1.0f, WHITE);
         }
