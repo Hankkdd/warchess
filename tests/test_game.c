@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bot.h"
 #include "game.h"
 #include "match.h"
 #include "protocol.h"
@@ -335,47 +336,6 @@ static void test_match_forfeit(void)
     CHECK(out.n == 0); /* 已經結束就不再送 */
 }
 
-/* 隨機但合法的玩家：能射就射，不能射就往最近的敵人走，走不了就結束 */
-static Cmd pick_command(const GameState *g, unsigned *seed)
-{
-    int seat = g->turn_seat;
-    if (g->active_unit == -1) {
-        int choices[UNITS_PER_SEAT], n = 0;
-        for (int u = seat * UNITS_PER_SEAT; u < (seat + 1) * UNITS_PER_SEAT; u++)
-            if (validate_activate(g, seat, u) == OK)
-                choices[n++] = u;
-        return cmd(CMD_ACTIVATE, choices[rand_r(seed) % n], 0, 0);
-    }
-
-    int me = g->active_unit;
-    for (int t = 0; t < NUM_UNITS; t++)
-        if (validate_shoot(g, seat, me, t) == OK)
-            return cmd(CMD_SHOOT, me, t, 0);
-
-    const Unit *u = &g->units[me];
-    int best = -1, best_d = 1000;
-    static const int dx[] = {1, -1, 0, 0}, dy[] = {0, 0, 1, -1};
-    int start = rand_r(seed) % 4;
-    for (int k = 0; k < 4; k++) {
-        int i = (start + k) % 4;
-        int nx = u->x + dx[i], ny = u->y + dy[i];
-        if (validate_move(g, seat, me, nx, ny) != OK)
-            continue;
-        for (int t = 0; t < NUM_UNITS; t++) {
-            if (seat_of_unit(t) == seat || !unit_alive(&g->units[t]))
-                continue;
-            int d = distance(nx, ny, g->units[t].x, g->units[t].y);
-            if (d < best_d) {
-                best_d = d;
-                best = i;
-            }
-        }
-    }
-    if (best >= 0 && rand_r(seed) % 8 != 0)
-        return cmd(CMD_MOVE, me, u->x + dx[best], u->y + dy[best]);
-    return cmd(CMD_END_ACTIVATION, me, 0, 0);
-}
-
 /* 兩個「client」只靠 server 送出的文字事件更新自己的狀態，每一步都要跟 server 一致 */
 static int play_one_game(unsigned seed, int *wipeouts)
 {
@@ -391,7 +351,7 @@ static int play_one_game(unsigned seed, int *wipeouts)
     unsigned agent_seed = seed;
     for (int step = 0; step < 1000 && !m.g.over; step++) {
         int seat = m.g.turn_seat;
-        Cmd c = pick_command(&client[seat], &agent_seed); /* client 用自己的狀態決定 */
+        Cmd c = bot_pick(&client[seat], &agent_seed); /* client 用自己的狀態決定 */
 
         /* 經過文字協定送到 server */
         char line[PROTO_MAX_LINE];
