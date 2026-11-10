@@ -86,13 +86,17 @@ static void print_board(const Session *s)
 
 static void render(const Session *s)
 {
-    if (s->phase == PH_PLAYING || s->phase == PH_OVER) {
+    if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
         print_board(s);
         for (int i = s->log_n - 1; i >= 0; i--)
             if (i < 3)
                 printf("  · %s\n", s->log[i]);
     }
-    printf("[%s] %s\n> ", session_phase_name(s->phase), s->status);
+    int left = session_time_left(s);
+    if (left >= 0)
+        printf("[%s｜這次啟動剩 %d 秒] %s\n> ", session_phase_name(s->phase), left, s->status);
+    else
+        printf("[%s] %s\n> ", session_phase_name(s->phase), s->status);
     fflush(stdout);
 }
 

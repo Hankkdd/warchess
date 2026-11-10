@@ -3,6 +3,14 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+
+static long long clock_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void set_status(Session *s, const char *fmt, ...)
 {
@@ -33,7 +41,7 @@ static void send_cmd(Session *s, Cmd c)
 
 const char *session_phase_name(Phase p)
 {
-    static const char *n[] = {"連線中", "大廳", "房間", "對局中", "對局結束", "已斷線"};
+    static const char *n[] = {"連線中", "大廳", "房間", "對局中", "對局結束", "重新連線中", "已斷線"};
     return (unsigned)p < sizeof(n) / sizeof(n[0]) ? n[p] : "?";
 }
 
@@ -87,13 +95,49 @@ void session_tick(Session *s, long now)
     }
 }
 
-void session_closed(Session *s)
+int session_closed(Session *s)
 {
     if (s->phase == PH_CLOSED)
-        return;
-    s->phase = PH_CLOSED;
+        return 0;
     s->pending = 0;
+    s->awaiting_sync = 0;
+    if ((s->phase == PH_PLAYING || s->phase == PH_RECONNECTING) && s->token[0]) {
+        if (s->phase != PH_RECONNECTING)
+            add_log(s, "和 server 的連線中斷了");
+        s->phase = PH_RECONNECTING;
+        set_status(s, "連線中斷，重新連線中…");
+        return 1;
+    }
+    s->phase = PH_CLOSED;
     set_status(s, "和 server 的連線中斷了");
+    return 0;
+}
+
+void session_reconnect_start(Session *s, long now)
+{
+    Cmd c = {.type = CMD_RECONNECT, .player_id = s->player_id};
+    snprintf(c.token, sizeof(c.token), "%s", s->token);
+    send_cmd(s, c);
+    s->rejoining = 1;
+    s->retry_reconnect = 0;
+    s->last_ping = now;
+    set_status(s, "已重新連上 server，回到對局中…");
+}
+
+void session_give_up(Session *s)
+{
+    s->phase = PH_CLOSED;
+    s->rejoining = 0;
+    set_status(s, "重新連線失敗，對局已經結束");
+    add_log(s, "重新連線失敗");
+}
+
+int session_time_left(const Session *s)
+{
+    if (s->turn_limit <= 0 || s->phase != PH_PLAYING || s->g.over)
+        return -1;
+    long long left = (s->turn_deadline_ms - clock_ms() + 999) / 1000;
+    return left < 0 ? 0 : (int)left;
 }
 
 /* ---- 收到 server 的訊息 ---- */
@@ -163,6 +207,9 @@ static void describe_event(Session *s, const Event *e)
     case EV_END_ACT:
         add_log(s, "%s 結束行動", unit_label(g, e->unit));
         break;
+    case EV_TIMEOUT:
+        add_log(s, "時間到：%s 的行動自動結束", unit_label(g, e->unit));
+        break;
     case EV_ROUND:
         add_log(s, "第 %d 回合結束，比分 %d : %d", e->round, e->score0, e->score1);
         break;
@@ -199,6 +246,8 @@ static void on_event(Session *s, const Event *e)
     }
     describe_event(s, e);
     s->pending = 0;
+    if (s->g.active_unit == -1 && s->turn_limit > 0)
+        s->turn_deadline_ms = clock_ms() + s->turn_limit * 1000LL; /* 一次啟動結束，server 也在這時重設計時 */
 
     if (e->type == EV_GAME_OVER) {
         s->phase = PH_OVER;
@@ -221,16 +270,33 @@ void session_handle_line(Session *s, const char *line)
     switch (m.type) {
     case SM_WELCOME:
         s->player_id = m.player_id;
-        s->phase = PH_LOBBY;
-        set_status(s, "歡迎 %s：開一間房，或輸入房號加入", s->name);
+        snprintf(s->token, sizeof(s->token), "%s", m.token);
+        if (!s->rejoining) {
+            s->phase = PH_LOBBY;
+            set_status(s, "歡迎 %s：開一間房，或輸入房號加入", s->name);
+        }
         break;
     case SM_ROOM_JOINED:
         s->room_id = m.room_id;
         s->seat = m.seat;
+        s->opponent[0] = '\0';
+        if (s->rejoining)
+            break; /* 重連：接著會收到快照 */
         s->phase = PH_ROOM;
         s->ready_sent = 0;
-        s->opponent[0] = '\0';
         set_status(s, "進入房間 %d（席位 %d），等對手", m.room_id, m.seat);
+        break;
+    case SM_PLAYER_DISCONNECTED:
+        add_log(s, "%s 斷線了，等他重連（%d 秒）", m.name, m.seconds);
+        set_status(s, "對手斷線，席位保留 %d 秒", m.seconds);
+        break;
+    case SM_PLAYER_BACK:
+        add_log(s, "%s 重新連線回來了", m.name);
+        set_status(s, session_my_turn(s) ? "對手回來了，輪到你" : "對手回來了，等對手行動");
+        break;
+    case SM_TIMER:
+        s->turn_limit = m.limit;
+        s->turn_deadline_ms = clock_ms() + m.seconds * 1000LL;
         break;
     case SM_PLAYER_JOINED:
         snprintf(s->opponent, sizeof(s->opponent), "%s", m.name);
@@ -250,7 +316,11 @@ void session_handle_line(Session *s, const char *line)
         s->g.map = keep; /* 地圖不在網路上傳，用自己載入的 */
         s->awaiting_sync = 0;
         s->pending = 0;
-        if (s->phase == PH_ROOM) {
+        if (s->rejoining) {
+            s->rejoining = 0;
+            s->phase = PH_PLAYING;
+            add_log(s, "重新連線成功，回到對局");
+        } else if (s->phase == PH_ROOM) {
             s->phase = PH_PLAYING;
             s->log_n = 0;
             add_log(s, "開戰！你是席位 %d（%s）", s->seat, s->seat == 0 ? "左邊" : "右邊");
@@ -262,6 +332,15 @@ void session_handle_line(Session *s, const char *line)
         on_event(s, &m.ev);
         break;
     case SM_ERR:
+        if (s->rejoining) {
+            /* retry：舊連線還在，server 已經把它踢掉，稍後再試；其他：沒有這個對局了 */
+            s->rejoining = 0;
+            if (strcmp(m.message, "retry") == 0)
+                s->retry_reconnect = 1;
+            else
+                session_give_up(s);
+            break;
+        }
         s->pending = 0;
         set_status(s, "server 拒絕：%s（%s）", err_text(m.err), err_name(m.err));
         /* 正常的 client 在本地就擋掉了，對局中收到 ERR 代表兩邊不同步 */

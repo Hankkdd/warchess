@@ -5,6 +5,8 @@
 #include "conn.h"
 #include "session.h"
 
+#define RECONNECT_WINDOW_MS 30000 /* 跟 server 預設保留席位的時間一樣 */
+
 typedef struct {
     Conn conn;
     Session s;
@@ -21,6 +23,12 @@ typedef struct {
     long long last_bot_ms;
     int did_auto_room;
     int quit;
+
+    /* 斷線重連 */
+    char host[128];
+    int port;
+    long long reconnect_until; /* 超過就放棄 */
+    long long next_try;
 } App;
 
 long long now_ms(void);

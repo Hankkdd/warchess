@@ -254,6 +254,24 @@ static void test_turn_passing(void)
     CHECK(!game_round_over(&g));
 }
 
+static void test_timeout_rules(void)
+{
+    Map m = test_map();
+    GameState g;
+    game_init(&g, &m);
+    CHECK(timeout_unit(&g) == 0); /* 還沒選人：第一名可以啟動的隊員 */
+    Event e = {.type = EV_TIMEOUT, .unit = 0};
+    apply_event(&g, &e);
+    CHECK(g.units[0].done && g.active_unit == -1 && g.turn_seat == 1);
+
+    activate(&g, 5); /* 啟動中逾時：結束這名隊員 */
+    CHECK(timeout_unit(&g) == 5);
+    e.unit = 5;
+    apply_event(&g, &e);
+    CHECK(g.units[5].done && g.active_unit == -1 && g.turn_seat == 0);
+    CHECK(timeout_unit(&g) == 1); /* 0 號已經動過 */
+}
+
 static void test_objectives(void)
 {
     Map m = test_map();
@@ -320,10 +338,12 @@ static void test_parse_cmd(void)
     CHECK(parse_cmd("HELLO bad-name", &c) == E_PARSE);
     CHECK(parse_cmd("HELLO aaaaaaaaaaaaaaaa", &c) == E_PARSE); /* 16 字太長 */
     CHECK(parse_cmd("move 1 2 3", &c) == E_PARSE);             /* 類型要全大寫 */
+    CHECK(parse_cmd("RECONNECT 7 zz", &c) == E_PARSE);         /* token 要是十六進位 */
 
     /* fmt 後再 parse 要拿回同一個指令 */
     Cmd all[] = {
-        {.type = CMD_HELLO, .name = "Bob"}, {.type = CMD_CREATE_ROOM}, {.type = CMD_JOIN_ROOM, .room_id = 7},
+        {.type = CMD_HELLO, .name = "Bob"}, {.type = CMD_RECONNECT, .player_id = 7, .token = "00ff12ab"},
+        {.type = CMD_CREATE_ROOM}, {.type = CMD_JOIN_ROOM, .room_id = 7},
         {.type = CMD_READY}, cmd(CMD_ACTIVATE, 3, 0, 0), cmd(CMD_MOVE, 3, 4, 5),
         cmd(CMD_SHOOT, 3, 6, 0), cmd(CMD_MELEE, 3, 5, 0), cmd(CMD_AIM, 1, 0, 0), cmd(CMD_HEAL, 2, 3, 0),
         cmd(CMD_MARK, 3, 7, 0), {.type = CMD_CHARGE, .unit = 0, .target = 4, .x = 4, .y = 2},
@@ -354,6 +374,7 @@ static void test_srv_roundtrip(void)
         {.type = EV_AIM, .seq = 3, .unit = 1},
         {.type = EV_MARK, .seq = 3, .unit = 3, .target = 7},
         {.type = EV_END_ACT, .seq = 4, .unit = 6},
+        {.type = EV_TIMEOUT, .seq = 4, .unit = 5},
         {.type = EV_ROUND, .seq = 5, .round = 1, .score0 = 2, .score1 = 0},
         {.type = EV_GAME_OVER, .seq = 6, .winner_seat = -1, .reason = OVER_ROUNDS},
     };
@@ -369,7 +390,12 @@ static void test_srv_roundtrip(void)
     }
 
     SrvMsg m;
-    CHECK(parse_srv("WELCOME 3", &m) == OK && m.player_id == 3);
+    CHECK(parse_srv("WELCOME 3 a1b2c3d4", &m) == OK && m.player_id == 3 && strcmp(m.token, "a1b2c3d4") == 0);
+    CHECK(parse_srv("WELCOME 3", &m) == E_PARSE);
+    CHECK(parse_srv("WELCOME 3 not-hex", &m) == E_PARSE);
+    CHECK(parse_srv("PLAYER_DISCONNECTED Bob 30", &m) == OK && m.type == SM_PLAYER_DISCONNECTED && m.seconds == 30);
+    CHECK(parse_srv("PLAYER_BACK Bob", &m) == OK && m.type == SM_PLAYER_BACK);
+    CHECK(parse_srv("TIMER 45 12", &m) == OK && m.type == SM_TIMER && m.limit == 45 && m.seconds == 12);
     CHECK(parse_srv("ROOM_JOINED 42 1", &m) == OK && m.room_id == 42 && m.seat == 1);
     CHECK(parse_srv("PLAYER_LEFT Bob disconnect", &m) == OK && strcmp(m.reason, "disconnect") == 0);
     CHECK(parse_srv("ERR NOT_YOUR_TURN wait", &m) == OK && m.err == E_NOT_YOUR_TURN);
@@ -510,6 +536,26 @@ static void test_match_skills(void)
     CHECK(m.g.units[3].hp == 8);
 }
 
+static void test_match_timeout(void)
+{
+    Map map = test_map();
+    int six = 6;
+    Match m;
+    EventList out;
+    match_start(&m, &map, roll_fixed, &six);
+    match_timeout(&m, &out);
+    CHECK(out.n == 1 && out.ev[0].type == EV_TIMEOUT && out.ev[0].unit == 0 && out.ev[0].seq == 1);
+
+    /* 一直逾時到整回合結束：每一次都結束一名隊員，最後送回合結算 */
+    int rounds = 0;
+    for (int i = 0; i < 7; i++) {
+        match_timeout(&m, &out);
+        for (int k = 0; k < out.n; k++)
+            rounds += out.ev[k].type == EV_ROUND;
+    }
+    CHECK(rounds == 1 && m.g.round == 2);
+}
+
 static void test_match_forfeit(void)
 {
     Map map = test_map();
@@ -609,6 +655,7 @@ int main(void)
     test_attack_rules();
     test_skills();
     test_turn_passing();
+    test_timeout_rules();
     test_objectives();
     test_linebuf();
     test_parse_cmd();
@@ -617,6 +664,7 @@ int main(void)
     test_match_errors_dont_change_state();
     test_match_wipeout();
     test_match_skills();
+    test_match_timeout();
     test_match_forfeit();
     test_full_games();
 

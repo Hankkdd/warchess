@@ -21,7 +21,9 @@
 #include "protocol.h"
 #include "spawn.h"
 
-#define HEARTBEAT 2 /* 測試時把心跳逾時調短 */
+#define HEARTBEAT 2  /* 測試時把心跳逾時調短 */
+#define TURN_LIMIT 3 /* 回合限時 */
+#define GRACE 2      /* 斷線保留席位 */
 
 static int failures = 0, checks = 0;
 static int port;
@@ -50,7 +52,11 @@ typedef struct {
     GameState g;
     int seat;
     int room;
+    int id;
+    char token[PROTO_TOKEN_LEN];
 } TC;
+
+static int skip_pong = 1; /* 等待時會一直送 PING，收到的 PONG 預設略過 */
 
 static int tc_open(TC *t)
 {
@@ -100,6 +106,8 @@ static int tc_recv(TC *t, char *line, int timeout_ms)
 {
     for (;;) {
         int r = linebuf_pop(&t->lb, line, PROTO_MAX_LINE);
+        if (r == 1 && skip_pong && strcmp(line, "PONG") == 0)
+            continue;
         if (r == 1)
             return 1;
         struct pollfd p = {.fd = t->fd, .events = POLLIN};
@@ -131,6 +139,34 @@ static int tc_expect(TC *t, const char *prefix, char *out)
     return 1;
 }
 
+/* 等比較久（例如逾時、保留席位過期）：期間每 0.7 秒幫 t 和 also 送 PING 免得被心跳斷線，
+ * 不相干的訊息略過，直到收到以 prefix 開頭的那一行 */
+static int tc_wait_for(TC *t, const char *prefix, char *out, int ms, TC *also)
+{
+    long long waited = 0;
+    while (waited < ms) {
+        tc_send(t, "PING");
+        if (also && also->fd >= 0)
+            tc_send(also, "PING");
+        char line[PROTO_MAX_LINE];
+        int r;
+        long long slice = 0;
+        while (slice < 700 && (r = tc_recv(t, line, 100)) != -1) {
+            slice += 100;
+            if (r == 1 && strncmp(line, prefix, strlen(prefix)) == 0) {
+                if (out)
+                    strcpy(out, line);
+                return 1;
+            }
+        }
+        if (r == -1)
+            break;
+        waited += slice;
+    }
+    fprintf(stderr, "  等了 %d ms 沒有收到「%s」\n", ms, prefix);
+    return 0;
+}
+
 /* 2 秒內沒有收到任何東西 */
 static int tc_quiet(TC *t, int ms)
 {
@@ -146,7 +182,10 @@ static int tc_hello(TC *t, const char *name)
     if (!tc_open(t))
         return 0;
     tc_send(t, "HELLO %s", name);
-    return tc_expect(t, "WELCOME ", NULL);
+    char line[PROTO_MAX_LINE];
+    if (!tc_expect(t, "WELCOME ", line))
+        return 0;
+    return sscanf(line, "WELCOME %d %15s", &t->id, t->token) == 2;
 }
 
 /* 開一間房讓 a、b 進去並開戰，兩人都拿到開局快照 */
@@ -176,6 +215,8 @@ static int setup_game(TC *a, TC *b, const char *na, const char *nb)
             return 0;
         both[i]->g = m.snap;
         both[i]->g.map = map;
+        if (!tc_expect(both[i], "TIMER 3 ", NULL)) /* 開戰時就告訴兩邊限時 */
+            return 0;
     }
     return 1;
 }
@@ -211,6 +252,7 @@ static void test_lobby_and_turns(void)
 
     tc_send(&a, "SYNC");
     CHECK(tc_expect(&a, "SNAPSHOT 3 1 1 1 -1 0", NULL)); /* 換席位 1 */
+    CHECK(tc_expect(&a, "TIMER 3 ", NULL));
     tc_close(&a);
     tc_close(&b);
 }
@@ -274,20 +316,82 @@ static void test_full_games(void)
     printf("  網路對戰：%d/%d 場兩邊狀態始終一致，結束後 SYNC 的快照也相同\n", ok, games);
 }
 
-/* 驗收 5：對局中斷線，另一方收到通知並獲勝 */
+/* 驗收 5：對局中斷線，席位保留 GRACE 秒；沒回來就判負 */
 static void test_disconnect(void)
 {
     TC a, b;
     CHECK(setup_game(&a, &b, "Carol", "Dave"));
     tc_close(&b);
-    CHECK(tc_expect(&a, "PLAYER_LEFT Dave disconnect", NULL));
-    CHECK(tc_expect(&a, "GAME_OVER 1 0 disconnect", NULL));
+    CHECK(tc_expect(&a, "PLAYER_DISCONNECTED Dave 2", NULL));
+    CHECK(tc_wait_for(&a, "PLAYER_LEFT Dave disconnect", NULL, 4000, NULL));
+    CHECK(tc_expect(&a, "GAME_OVER ", NULL));
     tc_send(&a, "ACTIVATE 0");
-    CHECK(tc_expect(&a, "ERR BAD_STATE", NULL));
+    CHECK(tc_wait_for(&a, "ERR BAD_STATE", NULL, 2000, NULL));
     tc_send(&a, "LEAVE");
     tc_send(&a, "CREATE_ROOM"); /* 回到大廳後可以再開房 */
-    CHECK(tc_expect(&a, "ROOM_JOINED ", NULL));
+    CHECK(tc_wait_for(&a, "ROOM_JOINED ", NULL, 2000, NULL));
     tc_close(&a);
+}
+
+/* 斷線後帶 id 和 token 重連：回到原本的對局，對手收到通知；token 錯的不行 */
+static void test_reconnect(void)
+{
+    TC a, b, b2, b3;
+    char line[PROTO_MAX_LINE];
+    CHECK(setup_game(&a, &b, "Gina", "Hal"));
+    int id = b.id;
+    char token[PROTO_TOKEN_LEN];
+    strcpy(token, b.token);
+    tc_close(&b);
+    CHECK(tc_expect(&a, "PLAYER_DISCONNECTED Hal 2", NULL));
+
+    CHECK(tc_open(&b2));
+    tc_send(&b2, "RECONNECT %d %s", id, strcmp(token, "deadbeef") ? "deadbeef" : "beefdead");
+    CHECK(tc_expect(&b2, "ERR NO_SUCH_ROOM", NULL));
+    tc_send(&b2, "RECONNECT %d %s", id, token);
+    snprintf(line, sizeof(line), "WELCOME %d %s", id, token);
+    CHECK(tc_expect(&b2, line, NULL));
+    CHECK(tc_expect(&b2, "ROOM_JOINED ", NULL));
+    CHECK(tc_expect(&b2, "PLAYER_JOINED Gina", NULL));
+    CHECK(tc_expect(&b2, "SNAPSHOT 0 ", NULL));
+    CHECK(tc_expect(&b2, "TIMER 3 ", NULL));
+    CHECK(tc_expect(&a, "PLAYER_BACK Hal", NULL));
+
+    /* 對局繼續，重連的人也收得到事件 */
+    tc_send(&a, "ACTIVATE 0");
+    CHECK(tc_expect(&a, "EV_ACTIVATE 1 0", NULL));
+    CHECK(tc_expect(&b2, "EV_ACTIVATE 1 0", NULL));
+
+    /* 舊連線還在就用同一組 id 重連：踢掉舊的、請新的稍後再試 */
+    CHECK(tc_open(&b3));
+    tc_send(&b3, "RECONNECT %d %s", id, token);
+    CHECK(tc_expect(&b3, "ERR BAD_STATE retry", NULL));
+    CHECK(tc_recv(&b2, line, 2000) == -1);
+    CHECK(tc_expect(&a, "PLAYER_DISCONNECTED Hal", NULL));
+    tc_send(&b3, "RECONNECT %d %s", id, token);
+    CHECK(tc_expect(&b3, "WELCOME ", NULL));
+    CHECK(tc_expect(&b3, "ROOM_JOINED ", NULL));
+    CHECK(tc_expect(&b3, "PLAYER_JOINED Gina", NULL));
+    CHECK(tc_expect(&b3, "SNAPSHOT 1 1 1 0 0 2", NULL)); /* 局面還在：0 號啟動中、2 點 */
+    CHECK(tc_expect(&b3, "TIMER 3 ", NULL));
+    CHECK(tc_expect(&a, "PLAYER_BACK Hal", NULL));
+    tc_close(&a);
+    tc_close(&b2);
+    tc_close(&b3);
+}
+
+/* 回合限時：沒動作就由 server 自動結束 */
+static void test_turn_timeout(void)
+{
+    TC a, b;
+    CHECK(setup_game(&a, &b, "Ivy", "Jack"));
+    CHECK(tc_wait_for(&a, "EV_TIMEOUT 1 0", NULL, 5000, &b)); /* 還沒選人：0 號算行動過 */
+    CHECK(tc_wait_for(&b, "EV_TIMEOUT 1 0", NULL, 1000, NULL));
+    tc_send(&b, "ACTIVATE 4");
+    CHECK(tc_wait_for(&b, "EV_ACTIVATE 2 4", NULL, 1000, NULL));
+    CHECK(tc_wait_for(&b, "EV_TIMEOUT 3 4", NULL, 5000, &a)); /* 啟動了但沒做完：時間到也結束 */
+    tc_close(&a);
+    tc_close(&b);
 }
 
 static void test_surrender(void)
@@ -334,6 +438,7 @@ static void test_room_full(void)
 
 static void test_bad_input(void)
 {
+    skip_pong = 0;
     TC t;
     CHECK(tc_open(&t));
     tc_send(&t, "PING");
@@ -356,10 +461,12 @@ static void test_bad_input(void)
     char line[PROTO_MAX_LINE];
     CHECK(tc_recv(&t, line, 2000) == -1); /* 一行太長就斷線 */
     tc_close(&t);
+    skip_pong = 1;
 }
 
 static void test_heartbeat(void)
 {
+    skip_pong = 0;
     TC idle, alive;
     CHECK(tc_hello(&idle, "Idle") && tc_hello(&alive, "Alive"));
     char line[PROTO_MAX_LINE];
@@ -379,6 +486,7 @@ static void test_heartbeat(void)
     CHECK(tc_expect(&alive, "PONG", NULL)); /* 有送 PING 的還活著 */
     tc_close(&idle);
     tc_close(&alive);
+    skip_pong = 1;
 }
 
 int main(void)
@@ -388,12 +496,14 @@ int main(void)
         fprintf(stderr, "讀不到 maps/map01.txt，要在專案根目錄執行\n");
         return 1;
     }
-    pid_t server = spawn_server(HEARTBEAT, "build/test_server.log", &port);
+    pid_t server = spawn_server(HEARTBEAT, TURN_LIMIT, GRACE, "build/test_server.log", &port);
 
     test_bad_input();
     test_lobby_and_turns();
     test_room_full();
     test_disconnect();
+    test_reconnect();
+    test_turn_timeout();
     test_surrender();
     test_full_games();
     test_heartbeat();

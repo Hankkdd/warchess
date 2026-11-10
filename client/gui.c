@@ -628,14 +628,26 @@ static void draw_top_bar(Session *s)
 {
     char buf[160];
     GameState *g = &s->g;
-    if (s->phase == PH_PLAYING || s->phase == PH_OVER) {
+    if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
         snprintf(buf, sizeof(buf), "第 %d / %d 回合    比分  %d : %d", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round,
                  MAX_ROUNDS, g->score[0], g->score[1]);
         text(buf, BOARD_X, 18, 26, TEXT);
-        const char *turn = s->phase == PH_OVER ? "對局結束" : session_my_turn(s) ? "輪到你" : "對手行動中";
-        Color tc = s->phase == PH_OVER ? DIM : session_my_turn(s) ? (Color){120, 230, 140, 255} : DIM;
+        const char *turn = s->phase == PH_OVER          ? "對局結束"
+                           : s->phase == PH_RECONNECTING ? "重新連線中"
+                           : session_my_turn(s)          ? "輪到你"
+                                                         : "對手行動中";
+        Color tc = s->phase == PH_PLAYING && session_my_turn(s) ? (Color){120, 230, 140, 255} : DIM;
         float w = text_w(turn, 26);
         text(turn, BOARD_X + VIEW_W - w, 18, 26, tc);
+
+        /* 倒數：剩 10 秒以下變紅 */
+        int left = session_time_left(s);
+        if (left >= 0) {
+            char t[32];
+            snprintf(t, sizeof(t), "剩 %d 秒", left);
+            Color lc = left <= 10 ? (Color){255, 90, 90, 255} : TEXT;
+            text(t, BOARD_X + VIEW_W - w - text_w(t, 26) - 24, 18, 26, lc);
+        }
     } else {
         text("戰棋", BOARD_X, 14, 34, TEXT);
     }
@@ -657,7 +669,7 @@ static void draw_panel(Session *s)
         y += 30;
     }
 
-    if (s->phase == PH_PLAYING || s->phase == PH_OVER) {
+    if (s->phase == PH_PLAYING || s->phase == PH_OVER || s->phase == PH_RECONNECTING) {
         for (int seat = 0; seat < NUM_SEATS; seat++) {
             for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
                 Unit *u = &g->units[i];
@@ -840,7 +852,7 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
     reload_font();
 
     Session *s = &a->s;
-    int frames_playing = 0, frames_total = 0;
+    int frames_playing = 0, frames_total = 0, frames_reconnecting = 0;
     int shot_done = 0;
     int shot_wait = -1; /* 條件成立後再等幾幀才拍，讓新出現的字先載入 */
 
@@ -849,6 +861,8 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
         frames_total++;
         if (s->phase == PH_PLAYING)
             frames_playing++;
+        if (s->phase == PH_RECONNECTING)
+            frames_reconnecting++;
 
         BeginDrawing();
         ClearBackground(BG);
@@ -873,6 +887,14 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
             draw_board(s, 0);
             over_ui(s);
             break;
+        case PH_RECONNECTING: {
+            draw_board(s, 0);
+            float cx = BOARD_X + VIEW_W / 2.0f;
+            DrawRectangle(BOARD_X, BOARD_Y + VIEW_H / 2 - 50, VIEW_W, 100, (Color){0, 0, 0, 170});
+            const char *msg = "連線中斷，重新連線中…";
+            text(msg, cx - text_w(msg, 34) / 2, BOARD_Y + VIEW_H / 2.0f - 20, 34, TEXT);
+            break;
+        }
         }
         draw_panel(s);
         EndDrawing();
@@ -881,7 +903,8 @@ int gui_run(App *a, const char *shot_path, const char *font_path)
         /* 測試用截圖：開戰一段時間後或對局結束時，存檔就結束 */
         /* 一直沒開戰（例如只想拍大廳或房間）就在 4 秒時拍 */
         if (shot_path && !shot_done &&
-            (frames_playing >= 150 || s->phase == PH_OVER || (frames_playing == 0 && frames_total >= 240)) &&
+            (frames_playing >= 150 || s->phase == PH_OVER || frames_reconnecting >= 60 ||
+             (frames_playing == 0 && frames_total >= 240)) &&
             shot_wait < 0)
             shot_wait = 10;
         if (shot_wait > 0)

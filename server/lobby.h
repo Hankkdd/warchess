@@ -27,6 +27,7 @@ typedef struct Client {
     int id;
     char name[PROTO_MAX_NAME];
     int has_hello;
+    char token[PROTO_TOKEN_LEN]; /* 重連時要帶回來，證明是本人 */
     Room *room;
     int seat;
     atomic_long last_seen; /* 最後一次收到訊息的時間（秒），計時 thread 會讀 */
@@ -41,14 +42,25 @@ typedef enum {
     ROOM_OVER,
 } RoomState;
 
+/* 對局中斷線的玩家：席位先保留，期限內帶 id 和 token 回來就能接回去 */
+typedef struct {
+    int active;
+    int player_id;
+    char token[PROTO_TOKEN_LEN];
+    char name[PROTO_MAX_NAME];
+    long long deadline_ms;
+} Reservation;
+
 struct Room {
     int id;
     pthread_mutex_t mu;
     RoomState state;
     Client *seats[NUM_SEATS];
+    Reservation reserve[NUM_SEATS];
     int ready[NUM_SEATS];
     Match match;
     unsigned dice_seed;
+    long long turn_deadline_ms; /* 這次啟動的期限；0 表示不計時 */
     Room *next;
 };
 
@@ -59,10 +71,12 @@ typedef struct {
     int next_room_id;
     int next_player_id;
     int heartbeat_timeout; /* 秒；0 表示不檢查（方便用 nc 手動測） */
+    int turn_limit;        /* 每次啟動的秒數；0 表示不計時 */
+    int grace;             /* 對局中斷線保留席位的秒數；0 表示直接判負 */
     Map map;
 } Lobby;
 
-void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout);
+void lobby_init(Lobby *L, const Map *map, int heartbeat_timeout, int turn_limit, int grace);
 
 /* 新連線：登記到大廳並啟動它的 writer thread */
 Client *client_new(Lobby *L, int fd);
@@ -70,10 +84,13 @@ Client *client_new(Lobby *L, int fd);
 void client_handle_line(Lobby *L, Client *c, const char *line);
 /* 送一則 ERR（例如一行太長），之後呼叫的人會斷線 */
 void client_send_err(Client *c, ErrCode e, const char *message);
-/* 連線結束：離開房間（對局中判負）、從大廳移除、等 writer 送完、關 socket、釋放 */
+/* 連線結束：離開房間（對局中保留席位等重連）、從大廳移除、等 writer 送完、關 socket、釋放 */
 void client_disconnect(Lobby *L, Client *c);
 
-/* 計時 thread 每秒呼叫：太久沒收到訊息的連線直接 shutdown，由它的 reader 收尾 */
-void lobby_check_heartbeats(Lobby *L);
+/* 計時 thread 定時呼叫：
+ *   - 太久沒收到訊息的連線直接 shutdown，由它的 reader 收尾
+ *   - 回合逾時：自動結束目前這次啟動
+ *   - 保留的席位過期：判負 */
+void lobby_tick(Lobby *L);
 
 #endif

@@ -1,7 +1,8 @@
 /* server 進入點：accept 迴圈、每個連線一個 reader thread、一個計時 thread
  *
- * 用法：./bin/server [-t 心跳逾時秒數] [-m 地圖檔] [port]
+ * 用法：./bin/server [-t 心跳逾時秒數] [-T 回合限時秒數] [-g 斷線保留秒數] [-m 地圖檔] [port]
  *   -t 0 關掉心跳檢查，方便用 nc 手動測（nc 不會自己送 PING）
+ *   -T 0 不限時；-g 0 斷線直接判負
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -13,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "game.h"
@@ -21,6 +23,7 @@
 
 #define DEFAULT_PORT 9527
 #define DEFAULT_HEARTBEAT 10
+#define DEFAULT_GRACE 30
 
 static Lobby lobby;
 
@@ -60,8 +63,9 @@ static void *timer_main(void *arg)
 {
     (void)arg;
     for (;;) {
-        sleep(1);
-        lobby_check_heartbeats(&lobby);
+        struct timespec ts = {0, 200 * 1000000L}; /* 0.2 秒檢查一次，逾時最多晚 0.2 秒 */
+        nanosleep(&ts, NULL);
+        lobby_tick(&lobby);
     }
     return NULL;
 }
@@ -96,14 +100,19 @@ static int listen_on(int port)
 int main(int argc, char *argv[])
 {
     int heartbeat = DEFAULT_HEARTBEAT;
+    int turn_limit = TURN_SECONDS;
+    int grace = DEFAULT_GRACE;
     const char *map_path = "maps/map01.txt";
     int opt;
-    while ((opt = getopt(argc, argv, "t:m:")) != -1) {
+    while ((opt = getopt(argc, argv, "t:T:g:m:")) != -1) {
         switch (opt) {
         case 't': heartbeat = atoi(optarg); break;
+        case 'T': turn_limit = atoi(optarg); break;
+        case 'g': grace = atoi(optarg); break;
         case 'm': map_path = optarg; break;
         default:
-            fprintf(stderr, "用法：%s [-t 心跳逾時秒數] [-m 地圖檔] [port]\n", argv[0]);
+            fprintf(stderr, "用法：%s [-t 心跳逾時秒數] [-T 回合限時秒數] [-g 斷線保留秒數] [-m 地圖檔] [port]\n",
+                    argv[0]);
             return 2;
         }
     }
@@ -116,7 +125,7 @@ int main(int argc, char *argv[])
     }
 
     signal(SIGPIPE, SIG_IGN);
-    lobby_init(&lobby, &map, heartbeat);
+    lobby_init(&lobby, &map, heartbeat, turn_limit, grace);
 
     int lfd = listen_on(port);
     if (lfd < 0)
@@ -126,8 +135,8 @@ int main(int argc, char *argv[])
     pthread_create(&timer, NULL, timer_main, NULL);
     pthread_detach(timer);
 
-    fprintf(stderr, "[server] 在 port %d 等待連線（心跳逾時 %d 秒%s）\n", port, heartbeat,
-            heartbeat <= 0 ? "，已關閉" : "");
+    fprintf(stderr, "[server] 在 port %d 等待連線（心跳逾時 %d 秒、回合限時 %d 秒、斷線保留 %d 秒；0 表示關閉）\n",
+            port, heartbeat, turn_limit, grace);
 
     for (;;) {
         struct sockaddr_in peer;

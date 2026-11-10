@@ -18,6 +18,7 @@ typedef enum {
     PH_ROOM,      /* 在房間裡等開戰 */
     PH_PLAYING,
     PH_OVER,
+    PH_RECONNECTING, /* 對局中斷線，正在重連 */
     PH_CLOSED,    /* 連線中斷 */
 } Phase;
 
@@ -30,6 +31,9 @@ typedef struct {
     Phase phase;
     char name[PROTO_MAX_NAME];
     int player_id;
+    char token[PROTO_TOKEN_LEN]; /* WELCOME 給的，重連時帶回去 */
+    int rejoining;               /* 送了 RECONNECT，等 server 把房間與快照送回來 */
+    int retry_reconnect;         /* server 說舊連線還在，要稍後再試 */
     int room_id;
     int seat;
     char opponent[PROTO_MAX_NAME];
@@ -38,6 +42,8 @@ typedef struct {
     GameState g;
     Map map;
     int awaiting_sync; /* 送了 SYNC，等 SNAPSHOT；這段期間的事件先丟掉 */
+    int turn_limit;    /* 每次啟動的限時（秒）；0 表示不計時 */
+    long long turn_deadline_ms; /* 這次啟動的期限（本機時鐘） */
     int pending;       /* 送了對局指令還沒收到結果；這段期間不讓玩家再操作 */
 
     char status[128];  /* 給畫面顯示的一行提示 */
@@ -60,7 +66,14 @@ void session_start(Session *s, long now);
 void session_handle_line(Session *s, const char *line);
 /* 每一幀呼叫：定時送 PING */
 void session_tick(Session *s, long now);
-void session_closed(Session *s);
+/* 連線斷了：對局中而且拿過 token 就進入重連狀態並回傳 1，否則回傳 0 */
+int session_closed(Session *s);
+/* 重新連上之後呼叫：送 RECONNECT */
+void session_reconnect_start(Session *s, long now);
+/* 重連失敗（超過時限或 server 說沒有這個對局） */
+void session_give_up(Session *s);
+/* 這次啟動還剩幾秒；不計時回傳 -1 */
+int session_time_left(const Session *s);
 
 /* 大廳與房間 */
 void session_create_room(Session *s);

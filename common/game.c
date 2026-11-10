@@ -240,6 +240,17 @@ int seat_wiped_out(const GameState *g, int seat)
     return 1;
 }
 
+int timeout_unit(const GameState *g)
+{
+    if (g->active_unit != -1)
+        return g->active_unit;
+    int seat = g->turn_seat;
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+        if (unit_alive(&g->units[i]) && !g->units[i].done)
+            return i;
+    return -1;
+}
+
 int objective_owner(const GameState *g, int i)
 {
     int count[NUM_SEATS] = {0, 0};
@@ -508,6 +519,10 @@ void apply_event(GameState *g, const Event *ev)
         spend_ap(g);
         break;
     case EV_END_ACT:
+        finish_activation(g);
+        break;
+    case EV_TIMEOUT:
+        g->active_unit = ev->unit; /* 還沒選人時，等於這名隊員啟動後馬上結束 */
         finish_activation(g);
         break;
     case EV_ROUND:

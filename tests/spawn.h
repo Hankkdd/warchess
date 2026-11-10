@@ -4,8 +4,9 @@
 
 #include <sys/types.h>
 
-/* 回傳 server 的 pid，port 寫進 *port；log 寫到 log_path。失敗直接結束程式。 */
-pid_t spawn_server(int heartbeat, const char *log_path, int *port);
+/* 回傳 server 的 pid，port 寫進 *port；log 寫到 log_path。失敗直接結束程式。
+ * heartbeat、turn_limit、grace 對應 server 的 -t、-T、-g（秒） */
+pid_t spawn_server(int heartbeat, int turn_limit, int grace, const char *log_path, int *port);
 /* 結束 server；回傳 1 表示它在測試過程中一直活著 */
 int stop_server(pid_t pid);
 

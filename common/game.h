@@ -30,6 +30,7 @@
 #define AP_PER_ACTIVATION 2
 #define DICE_SIDES 20
 #define CHARGE_EXTRA_MOVE 2
+#define TURN_SECONDS 45   /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
 
 typedef enum {
     TILE_PLAIN = 0,
@@ -110,6 +111,7 @@ typedef enum {
     EV_AIM,
     EV_MARK,
     EV_END_ACT,
+    EV_TIMEOUT, /* 回合逾時：unit 的行動直接結束（還沒啟動的也算行動過） */
     EV_ROUND,
     EV_GAME_OVER,
 } EventType;
@@ -178,6 +180,8 @@ int move_cost(const GameState *g, int unit, int x, int y);
 int can_activate_any(const GameState *g, int seat);
 int game_round_over(const GameState *g); /* 雙方都沒有可啟動的隊員 */
 int seat_wiped_out(const GameState *g, int seat);
+/* 逾時時要結束誰：有啟動中的隊員就是他，不然是輪到的一方第一名可以啟動的隊員 */
+int timeout_unit(const GameState *g);
 int objective_owner(const GameState *g, int i); /* 據點 i 現在由哪一席佔領，-1 表示沒有 */
 /* 攻擊門檻（含距離）；mode 回傳 +1 優勢、-1 劣勢、0 一般 */
 int attack_need(const GameState *g, int attacker, int target, AttackKind kind);

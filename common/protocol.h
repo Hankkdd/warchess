@@ -36,8 +36,11 @@ int proto_split(char *line, char *argv[], int max);
 
 /* ---- Client → Server ---- */
 
+#define PROTO_TOKEN_LEN 16 /* 重連用的 token：8 個十六進位字元 */
+
 typedef enum {
     CMD_HELLO = 0,
+    CMD_RECONNECT,
     CMD_CREATE_ROOM,
     CMD_JOIN_ROOM,
     CMD_READY,
@@ -58,6 +61,8 @@ typedef enum {
 typedef struct {
     CmdType type;
     char name[PROTO_MAX_NAME]; /* HELLO */
+    int player_id;             /* RECONNECT */
+    char token[PROTO_TOKEN_LEN]; /* RECONNECT */
     int room_id;               /* JOIN_ROOM */
     int unit;                  /* 對局指令都有：做動作的隊員 */
     int x, y;                  /* MOVE / CHARGE 的目的地 */
@@ -72,10 +77,13 @@ int fmt_cmd(char *buf, size_t sz, const Cmd *c);
 /* ---- Server → Client ---- */
 
 typedef enum {
-    SM_WELCOME = 0,   /* player_id */
+    SM_WELCOME = 0,   /* player_id token */
     SM_ROOM_JOINED,   /* room_id seat */
     SM_PLAYER_JOINED, /* name */
     SM_PLAYER_LEFT,   /* name reason */
+    SM_PLAYER_DISCONNECTED, /* name seconds：對手斷線，席位保留幾秒 */
+    SM_PLAYER_BACK,   /* name：對手重連回來 */
+    SM_TIMER,         /* limit seconds：每次啟動的限時、這一次還剩幾秒 */
     SM_SNAPSHOT,      /* snap（不含地圖格子，只有 snap.map.id） */
     SM_EVENT,         /* ev：EV_* 與 GAME_OVER */
     SM_ERR,           /* err message */
@@ -89,6 +97,9 @@ typedef struct {
     int seat;
     char name[PROTO_MAX_NAME];
     char reason[16];  /* PLAYER_LEFT：leave / disconnect */
+    char token[PROTO_TOKEN_LEN]; /* WELCOME */
+    int seconds;      /* PLAYER_DISCONNECTED：保留秒數；TIMER：剩餘秒數 */
+    int limit;        /* TIMER：限時 */
     GameState snap;
     Event ev;
     ErrCode err;
@@ -104,5 +115,6 @@ int fmt_snapshot(char *buf, size_t sz, const GameState *g);
 int fmt_err(char *buf, size_t sz, ErrCode e, const char *message);
 
 int valid_name(const char *name);
+int valid_token(const char *token);
 
 #endif

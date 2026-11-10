@@ -170,6 +170,19 @@ ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out)
     return OK;
 }
 
+void match_timeout(Match *m, EventList *out)
+{
+    out->n = 0;
+    if (m->g.over)
+        return;
+    int u = timeout_unit(&m->g);
+    if (u < 0)
+        return;
+    Event ev = {.type = EV_TIMEOUT, .unit = u};
+    emit(m, out, ev);
+    after_action(m, out);
+}
+
 void match_forfeit(Match *m, int loser_seat, OverReason reason, EventList *out)
 {
     out->n = 0;

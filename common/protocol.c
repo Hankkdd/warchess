@@ -68,6 +68,17 @@ static int to_int(const char *s, int *out)
     return 1;
 }
 
+int valid_token(const char *t)
+{
+    size_t n = strlen(t);
+    if (n == 0 || n >= PROTO_TOKEN_LEN)
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!isxdigit((unsigned char)t[i]))
+            return 0;
+    return 1;
+}
+
 int valid_name(const char *name)
 {
     size_t n = strlen(name);
@@ -120,6 +131,7 @@ static int ints(const Args *a, int from, int n, int *out[])
 
 static const char *CMD_NAMES[] = {
     [CMD_HELLO] = "HELLO",
+    [CMD_RECONNECT] = "RECONNECT",
     [CMD_CREATE_ROOM] = "CREATE_ROOM",
     [CMD_JOIN_ROOM] = "JOIN_ROOM",
     [CMD_READY] = "READY",
@@ -160,6 +172,11 @@ ErrCode parse_cmd(const char *line, Cmd *c)
         if (ok)
             strcpy(c->name, a.argv[1]);
         break;
+    case CMD_RECONNECT:
+        ok = a.argc == 3 && to_int(a.argv[1], &c->player_id) && valid_token(a.argv[2]);
+        if (ok)
+            strcpy(c->token, a.argv[2]);
+        break;
     case CMD_JOIN_ROOM:
         ok = ints(&a, 1, 1, (int *[]){&c->room_id});
         break;
@@ -192,6 +209,7 @@ int fmt_cmd(char *buf, size_t sz, const Cmd *c)
     const char *n = CMD_NAMES[c->type];
     switch (c->type) {
     case CMD_HELLO:          return put(buf, sz, "%s %s\n", n, c->name);
+    case CMD_RECONNECT:      return put(buf, sz, "%s %d %s\n", n, c->player_id, c->token);
     case CMD_JOIN_ROOM:      return put(buf, sz, "%s %d\n", n, c->room_id);
     case CMD_ACTIVATE:
     case CMD_AIM:
@@ -224,6 +242,7 @@ int fmt_event(char *buf, size_t sz, const Event *e)
     case EV_AIM:      return put(buf, sz, "EV_AIM %u %d\n", s, e->unit);
     case EV_MARK:     return put(buf, sz, "EV_MARK %u %d %d\n", s, e->unit, e->target);
     case EV_END_ACT:  return put(buf, sz, "EV_END_ACT %u %d\n", s, e->unit);
+    case EV_TIMEOUT:  return put(buf, sz, "EV_TIMEOUT %u %d\n", s, e->unit);
     case EV_ROUND:
         return put(buf, sz, "EV_ROUND %u %d %d %d\n", s, e->round, e->score0, e->score1);
     case EV_GAME_OVER:
@@ -259,10 +278,13 @@ int fmt_err(char *buf, size_t sz, ErrCode e, const char *message)
 int fmt_srv(char *buf, size_t sz, const SrvMsg *m)
 {
     switch (m->type) {
-    case SM_WELCOME:       return put(buf, sz, "WELCOME %d\n", m->player_id);
+    case SM_WELCOME:       return put(buf, sz, "WELCOME %d %s\n", m->player_id, m->token);
     case SM_ROOM_JOINED:   return put(buf, sz, "ROOM_JOINED %d %d\n", m->room_id, m->seat);
     case SM_PLAYER_JOINED: return put(buf, sz, "PLAYER_JOINED %s\n", m->name);
     case SM_PLAYER_LEFT:   return put(buf, sz, "PLAYER_LEFT %s %s\n", m->name, m->reason);
+    case SM_PLAYER_DISCONNECTED: return put(buf, sz, "PLAYER_DISCONNECTED %s %d\n", m->name, m->seconds);
+    case SM_PLAYER_BACK:   return put(buf, sz, "PLAYER_BACK %s\n", m->name);
+    case SM_TIMER:         return put(buf, sz, "TIMER %d %d\n", m->limit, m->seconds);
     case SM_SNAPSHOT:      return fmt_snapshot(buf, sz, &m->snap);
     case SM_EVENT:         return fmt_event(buf, sz, &m->ev);
     case SM_ERR:           return fmt_err(buf, sz, m->err, m->message);
@@ -374,6 +396,10 @@ static int parse_event(const Args *a, Event *e)
         e->type = EV_END_ACT;
         return ints(a, 2, 1, (int *[]){&e->unit});
     }
+    if (strcmp(t, "EV_TIMEOUT") == 0) {
+        e->type = EV_TIMEOUT;
+        return ints(a, 2, 1, (int *[]){&e->unit});
+    }
     if (strcmp(t, "EV_ROUND") == 0) {
         e->type = EV_ROUND;
         return ints(a, 2, 3, (int *[]){&e->round, &e->score0, &e->score1});
@@ -403,7 +429,9 @@ ErrCode parse_srv(const char *line, SrvMsg *m)
 
     if (strcmp(t, "WELCOME") == 0) {
         m->type = SM_WELCOME;
-        ok = ints(&a, 1, 1, (int *[]){&m->player_id});
+        ok = a.argc == 3 && to_int(a.argv[1], &m->player_id) && valid_token(a.argv[2]);
+        if (ok)
+            strcpy(m->token, a.argv[2]);
     } else if (strcmp(t, "ROOM_JOINED") == 0) {
         m->type = SM_ROOM_JOINED;
         ok = ints(&a, 1, 2, (int *[]){&m->room_id, &m->seat});
@@ -419,6 +447,19 @@ ErrCode parse_srv(const char *line, SrvMsg *m)
             strcpy(m->name, a.argv[1]);
             strcpy(m->reason, a.argv[2]);
         }
+    } else if (strcmp(t, "PLAYER_DISCONNECTED") == 0) {
+        m->type = SM_PLAYER_DISCONNECTED;
+        ok = a.argc == 3 && valid_name(a.argv[1]) && to_int(a.argv[2], &m->seconds);
+        if (ok)
+            strcpy(m->name, a.argv[1]);
+    } else if (strcmp(t, "PLAYER_BACK") == 0) {
+        m->type = SM_PLAYER_BACK;
+        ok = a.argc == 2 && valid_name(a.argv[1]);
+        if (ok)
+            strcpy(m->name, a.argv[1]);
+    } else if (strcmp(t, "TIMER") == 0) {
+        m->type = SM_TIMER;
+        ok = ints(&a, 1, 2, (int *[]){&m->limit, &m->seconds});
     } else if (strcmp(t, "SNAPSHOT") == 0) {
         m->type = SM_SNAPSHOT;
         ok = parse_snapshot(&a, &m->snap);

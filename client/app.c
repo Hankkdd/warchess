@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <stdio.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #include "bot.h"
@@ -18,7 +19,7 @@ static void send_to_server(void *ctx, const Cmd *c)
     char buf[PROTO_MAX_LINE];
     int n = fmt_cmd(buf, sizeof(buf), c);
     if (n > 0 && a->connected && conn_send(&a->conn, buf, n) != 0)
-        session_closed(&a->s);
+        shutdown(a->conn.fd, SHUT_RDWR); /* 讓網路 thread 發現連線斷了，由 app_pump 統一處理 */
 }
 
 int app_connect(App *a, const Map *map, const char *name, const char *host, int port)
@@ -30,6 +31,8 @@ int app_connect(App *a, const Map *map, const char *name, const char *host, int 
         return -1;
     }
     a->connected = 1;
+    snprintf(a->host, sizeof(a->host), "%s", host);
+    a->port = port;
     session_start(&a->s, (long)(now_ms() / 1000));
     return 0;
 }
@@ -59,6 +62,36 @@ static void run_bot(App *a)
     }
 }
 
+/* 斷線了：對局中就每秒試著重連，最多 RECONNECT_WINDOW_MS */
+static void lost_connection(App *a)
+{
+    if (a->connected) {
+        conn_close(&a->conn);
+        a->connected = 0;
+    }
+    if (session_closed(&a->s) && a->reconnect_until == 0) {
+        a->reconnect_until = now_ms() + RECONNECT_WINDOW_MS;
+        a->next_try = now_ms() + 300;
+    }
+}
+
+static void try_reconnect(App *a)
+{
+    long long t = now_ms();
+    if (t > a->reconnect_until) {
+        session_give_up(&a->s);
+        a->reconnect_until = 0;
+        return;
+    }
+    if (t < a->next_try)
+        return;
+    a->next_try = t + 1000;
+    if (conn_open(&a->conn, a->host, a->port) != 0)
+        return; /* server 還連不上，下一秒再試 */
+    a->connected = 1;
+    session_reconnect_start(&a->s, (long)(t / 1000));
+}
+
 void app_pump(App *a)
 {
     Session *s = &a->s;
@@ -68,8 +101,25 @@ void app_pump(App *a)
         while ((r = conn_poll(&a->conn, line)) == 1)
             session_handle_line(s, line);
         if (r < 0)
-            session_closed(s);
-        session_tick(s, (long)(now_ms() / 1000));
+            lost_connection(a);
+        else
+            session_tick(s, (long)(now_ms() / 1000));
+    }
+    if (s->phase == PH_RECONNECTING) {
+        if (s->retry_reconnect && a->connected) {
+            /* server 說舊連線還在：關掉這條，稍後再試 */
+            conn_close(&a->conn);
+            a->connected = 0;
+            s->retry_reconnect = 0;
+        }
+        if (!a->connected)
+            try_reconnect(a);
+    } else {
+        a->reconnect_until = 0;
+        if (s->phase == PH_CLOSED && a->connected) {
+            conn_close(&a->conn);
+            a->connected = 0;
+        }
     }
 
     if (s->phase == PH_LOBBY && !a->did_auto_room) {

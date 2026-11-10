@@ -34,6 +34,9 @@ void match_start(Match *m, const Map *map, RollFn roll, void *roll_ctx);
  * 不合法就回傳錯誤代碼、狀態不變、out->n == 0；合法就回傳 OK，out 是要廣播的事件。 */
 ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out);
 
+/* 回合逾時：結束目前這次啟動（見 timeout_unit） */
+void match_timeout(Match *m, EventList *out);
+
 /* 投降或斷線：loser_seat 判負 */
 void match_forfeit(Match *m, int loser_seat, OverReason reason, EventList *out);
 

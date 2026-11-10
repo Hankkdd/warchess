@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
 #include "app.h"
@@ -51,7 +52,7 @@ static void start_session(Session *s, Capture *cap, int seat)
     memset(cap, 0, sizeof(*cap));
     session_init(s, &map, "Tester", capture, cap);
     session_start(s, 0);
-    session_handle_line(s, "WELCOME 1");
+    session_handle_line(s, "WELCOME 1 0a0b0c0d");
     char line[64];
     snprintf(line, sizeof(line), "ROOM_JOINED 1 %d", seat);
     session_handle_line(s, line);
@@ -148,6 +149,57 @@ static void test_session_game_over(void)
     CHECK(s.phase == PH_LOBBY && last(&cap).type == CMD_LEAVE);
 }
 
+/* 對局中斷線 → 重連：送 RECONNECT，收到房間與快照後回到對局，事件紀錄保留 */
+static void test_session_reconnect(void)
+{
+    Session s;
+    Capture cap;
+    start_session(&s, &cap, 0);
+    session_handle_line(&s, "TIMER 45 30");
+    int left = session_time_left(&s);
+    CHECK(left >= 29 && left <= 30);
+    CHECK(strcmp(s.token, "0a0b0c0d") == 0);
+
+    CHECK(session_closed(&s) == 1);
+    CHECK(s.phase == PH_RECONNECTING);
+    CHECK(session_time_left(&s) == -1);
+    session_reconnect_start(&s, 0);
+    CHECK(last(&cap).type == CMD_RECONNECT && last(&cap).player_id == 1 &&
+          strcmp(last(&cap).token, "0a0b0c0d") == 0);
+
+    /* 舊連線還在：server 叫我們稍後再試 */
+    session_handle_line(&s, "ERR BAD_STATE retry");
+    CHECK(s.retry_reconnect && s.phase == PH_RECONNECTING);
+    session_reconnect_start(&s, 0);
+
+    int logs = s.log_n;
+    session_handle_line(&s, "WELCOME 1 0a0b0c0d");
+    session_handle_line(&s, "ROOM_JOINED 1 0");
+    CHECK(s.phase == PH_RECONNECTING); /* 還沒拿到快照 */
+    session_handle_line(&s, "PLAYER_JOINED Rival");
+    GameState g;
+    game_init(&g, &map);
+    g.last_seq = 9;
+    char snap[PROTO_MAX_LINE];
+    int n = fmt_snapshot(snap, sizeof(snap), &g);
+    snap[n - 1] = '\0';
+    session_handle_line(&s, snap);
+    CHECK(s.phase == PH_PLAYING && s.g.last_seq == 9 && s.log_n > logs);
+    CHECK(strcmp(s.opponent, "Rival") == 0);
+
+    /* 重連失敗：server 說沒有這個對局 */
+    session_closed(&s);
+    session_reconnect_start(&s, 0);
+    session_handle_line(&s, "ERR NO_SUCH_ROOM no_session");
+    CHECK(s.phase == PH_CLOSED);
+
+    /* 大廳裡斷線不重連 */
+    Session t;
+    session_init(&t, &map, "T", capture, &cap);
+    session_handle_line(&t, "WELCOME 2 00000001");
+    CHECK(session_closed(&t) == 0 && t.phase == PH_CLOSED);
+}
+
 /* ---- 2. 真的 client 對真的 server ---- */
 
 static void pump_until(App *a, App *b, int (*done)(App *, App *), int timeout_ms)
@@ -178,7 +230,8 @@ static int both_playing(App *a, App *b)
     return a->s.phase == PH_PLAYING && b->s.phase == PH_PLAYING;
 }
 
-static int play_client_game(int port, unsigned seed)
+/* drop_at > 0：a 收到第 drop_at 則事件後，從 client 這邊把連線切掉，看它能不能自己重連回來打完 */
+static int play_client_game(int port, unsigned seed, int drop_at)
 {
     App a = {0}, b = {0};
     a.auto_create = 1;
@@ -197,8 +250,24 @@ static int play_client_game(int port, unsigned seed)
     if (app_connect(&b, &map, "CliB", "127.0.0.1", port) != 0)
         return 0;
 
-    pump_until(&a, &b, both_over, 20000);
+    int dropped = 0, saw_reconnecting = 0;
+    end = now_ms() + 20000;
+    while (!both_over(&a, &b) && now_ms() < end) {
+        app_pump(&a);
+        app_pump(&b);
+        if (drop_at > 0 && !dropped && a.s.phase == PH_PLAYING && a.s.g.last_seq >= (uint32_t)drop_at) {
+            shutdown(a.conn.fd, SHUT_RDWR);
+            dropped = 1;
+        }
+        saw_reconnecting |= a.s.phase == PH_RECONNECTING;
+        struct timespec ts = {0, 1000000L};
+        nanosleep(&ts, NULL);
+    }
     int ok = a.s.phase == PH_OVER && b.s.phase == PH_OVER && a.s.g.winner_seat == b.s.g.winner_seat;
+    if (drop_at > 0 && !(dropped && saw_reconnecting)) {
+        fprintf(stderr, "  第 %u 局沒有真的斷線重連\n", seed);
+        ok = 0;
+    }
 
     char sa[PROTO_MAX_LINE], sb[PROTO_MAX_LINE], ss[PROTO_MAX_LINE];
     fmt_snapshot(sa, sizeof(sa), &a.s.g);
@@ -234,7 +303,7 @@ static void test_client_disconnect(int port)
     CHECK(a.s.phase == PH_PLAYING);
 
     app_close(&b);
-    end = now_ms() + 2000;
+    end = now_ms() + 4000; /* 席位保留 1 秒，過期才判負 */
     while (a.s.phase != PH_OVER && now_ms() < end)
         app_pump(&a);
     CHECK(a.s.phase == PH_OVER && a.s.g.winner_seat == a.s.seat);
@@ -252,15 +321,22 @@ int main(void)
     test_session_flow();
     test_session_desync();
     test_session_game_over();
+    test_session_reconnect();
 
     int port;
-    pid_t server = spawn_server(10, "build/test_client.log", &port);
+    pid_t server = spawn_server(10, 45, 1, "build/test_client.log", &port); /* 斷線保留 1 秒 */
     const int games = 20;
     int ok = 0;
     for (int i = 1; i <= games; i++)
-        ok += play_client_game(port, (unsigned)i * 101u);
+        ok += play_client_game(port, (unsigned)i * 101u, 0);
     CHECK(ok == games);
     printf("  client 對戰：%d/%d 場兩個 client 與 server 狀態一致\n", ok, games);
+    const int drops = 5;
+    ok = 0;
+    for (int i = 1; i <= drops; i++)
+        ok += play_client_game(port, (unsigned)i * 977u, 5 + i * 7);
+    CHECK(ok == drops);
+    printf("  斷線重連：%d/%d 場中途切斷連線、自動重連後打完，狀態仍一致\n", ok, drops);
     test_client_disconnect(port);
     CHECK(stop_server(server));
 

@@ -110,6 +110,7 @@ TCP 上的文字訊息，一行一則、以 `\n` 結尾、一行最長 512 bytes
 | 訊息 | 參數 | 何時可送 |
 | --- | --- | --- |
 | `HELLO` | `name` | 連線後第一則 |
+| `RECONNECT` | `player_id token` | 斷線後重新連上時，取代 `HELLO` 當第一則 |
 | `CREATE_ROOM` | 無 | 在大廳 |
 | `JOIN_ROOM` | `room_id` | 在大廳 |
 | `READY` | 無 | 房間等待中 |
@@ -130,9 +131,12 @@ TCP 上的文字訊息，一行一則、以 `\n` 結尾、一行最長 512 bytes
 
 | 訊息 | 參數 | 意思 |
 | --- | --- | --- |
-| `WELCOME` | `player_id` | `HELLO` 成功，重連時帶這個 ID 回來 |
+| `WELCOME` | `player_id token` | `HELLO` 成功；token 是 8 個十六進位字元，重連時連同 ID 一起帶回來 |
 | `ROOM_JOINED` | `room_id seat` | 開房或加入成功 |
 | `PLAYER_JOINED` / `PLAYER_LEFT` | `name` / `name reason` | 對手進房／離開 |
+| `PLAYER_DISCONNECTED` | `name seconds` | 對手對局中斷線，席位保留幾秒 |
+| `PLAYER_BACK` | `name` | 對手重連回來 |
+| `TIMER` | `limit seconds` | 每次啟動的限時、這一次還剩幾秒；跟在每個 `SNAPSHOT` 後面 |
 | `SNAPSHOT` | 見下方 | 完整快照，只在開局、重連、`SYNC` 時送 |
 | `EV_ACTIVATE` | `seq unit_id` | 某隊員開始行動 |
 | `EV_MOVE` | `seq unit_id x y` | 某隊員移動 |
@@ -142,6 +146,7 @@ TCP 上的文字訊息，一行一則、以 `\n` 結尾、一行最長 512 bytes
 | `EV_AIM` | `seq unit` | 狙擊手瞄準 |
 | `EV_MARK` | `seq unit target` | 偵察兵標記 |
 | `EV_END_ACT` | `seq unit_id` | 某隊員提前結束行動 |
+| `EV_TIMEOUT` | `seq unit_id` | 時間到，這名隊員的行動直接結束（還沒選人時，輪到的一方第一名可以啟動的隊員算行動過） |
 | `EV_ROUND` | `seq round score0 score1` | 回合結算；正式版再加狀態雜湊值 |
 | `GAME_OVER` | `seq winner_seat reason` | `wipeout`、`rounds`、`surrender` 或 `disconnect` |
 | `ERR` | `code message` | 指令被拒絕，狀態沒有改變 |
@@ -153,6 +158,10 @@ unit = <id>,<owner_seat>,<type>,<x>,<y>,<hp>,<done 0|1>,<marked 0|1>
 ```
 
 錯誤代碼：`PARSE`、`BAD_STATE`、`NOT_YOUR_TURN`、`NO_AP`、`OUT_OF_RANGE`、`BLOCKED`、`BAD_TARGET`、`ALREADY_DONE`、`NO_SUCH_ROOM`、`ROOM_FULL`。正常的 client 在本地就擋掉這些情況，收到 `ERR` 代表兩邊不同步，應該送 `SYNC`。
+
+**回合計時**：每次輪到一方，從選隊員到這名隊員行動結束限時 45 秒（server 用 `-T` 調）。計時在「一次啟動結束」時重設，這個時間點 server 和 client 都知道，所以 client 自己倒數就好；只有拿到快照時（開戰、`SYNC`、重連）需要 `TIMER` 對時。逾時由 server 的計時 thread 送 `EV_TIMEOUT`。
+
+**斷線重連**：對局中斷線不會馬上判負，server 保留席位 30 秒（`-g` 調），對手收到 `PLAYER_DISCONNECTED`。斷線的 client 每秒試著重連，連上後送 `RECONNECT id token`，server 接回席位，依序送 `WELCOME`、`ROOM_JOINED`、`PLAYER_JOINED`、`SNAPSHOT`、`TIMER`，對手收到 `PLAYER_BACK`；超過時限才送 `PLAYER_LEFT … disconnect` 和 `GAME_OVER … disconnect`。主動 `LEAVE` 仍然立刻算投降。舊連線還沒被判定斷線就收到同一組 ID 的 `RECONNECT` 時，server 先把舊連線踢掉，回 `ERR BAD_STATE retry`，client 一秒後再試。
 
 衝鋒用一則 `EV_CHARGE`，而不是拆成 `EV_MOVE` 加 `EV_ATTACK`：拆開的話，client 套用完第一則時狀態會停在「已移動、剩 1 點」，玩家這時操作就會送出不合法的指令。
 
@@ -242,5 +251,5 @@ PoC 的目標：11/17 前，兩個 client 透過 server 打完一場只有移動
 - [x] `MOVE` 只帶目的地，PoC 每次只走 1 格、花 1 點；加入地形後再看要不要帶路徑
 - [x] 各兵種的數值與命中公式：PoC 寫死在 `common/game.c` 的 `UNIT_STATS`（突擊 血10／射程3／傷害3，狙擊 血6／射程6／傷害4），擲 d20 ≥ 6 + 每格加成 就命中；正式版再搬到資料檔
 - [x] 先手怎麼決定：每回合固定席位 0 先手
-- [ ] 斷線等待多久判負（正式版重連用）：建議 30 秒
+- [x] 斷線等待多久判負：30 秒（server 的 `-g` 可以調）
 - [ ] 報告（佔專題 20%）的繳交日期與格式還沒確認
