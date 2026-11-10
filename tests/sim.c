@@ -1,6 +1,6 @@
 /* sim.c — 平衡模擬：四個陣營兩兩對打（bot 對 bot），印出勝率表
  *
- * 用法：./bin/sim [每個組合幾場，預設 1000]
+ * 用法：./bin/sim [每個組合幾場，預設 1000] [陣營代號：只跑有這個陣營的組合，例如 KINGDOM]
  * 每個組合一半場次 A 坐席位 0（先手）、一半 B 坐席位 0，抵銷先手優勢。
  */
 #include <stdio.h>
@@ -50,6 +50,7 @@ static int play(const Map *map, Faction f0, Faction f1, unsigned seed, int *wipe
 int main(int argc, char *argv[])
 {
     int n = argc > 1 ? atoi(argv[1]) : 1000;
+    int only = argc > 2 ? faction_from_name(argv[2]) : -1;
     Map map;
     if (map_load(&map, 1, "maps/map01.txt") != 0) {
         fprintf(stderr, "讀不到 maps/map01.txt，要在專案根目錄執行\n");
@@ -61,6 +62,8 @@ int main(int argc, char *argv[])
     int seat0_wins = 0, total = 0;
     for (int a = 0; a < FACTION_COUNT; a++)
         for (int b = a; b < FACTION_COUNT; b++) {
+            if (only >= 0 && a != only && b != only)
+                continue;
             Result *res = &r[a][b];
             for (int i = 0; i < n; i++) {
                 int a_first = i % 2 == 0;

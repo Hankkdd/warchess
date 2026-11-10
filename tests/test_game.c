@@ -249,11 +249,11 @@ static void test_infection_and_heal(void)
     place(&g, 8, 9, 2);
     activate(&g, 4);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
-    CHECK(g.units[8].infected && g.units[8].hp == 10);
+    CHECK(g.units[8].infected && g.units[8].hp == 15);
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 9); /* 啟動時扣 1 */
+    CHECK(g.units[8].hp == 14); /* 啟動時扣 1 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);

@@ -11,10 +11,10 @@
 
 /*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 12, 3, 3, 8, D(1, 6, 0), 6, D(2, 6, 0), SK_CHARGE, 0, 2},
-    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 7, 2, 6, 6, D(1, 4, 1), 12, D(1, 3, 0), SK_AIM, 0, 2},
-    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 8, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_HEAL, 0, 2},
-    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 8, 4, 4, 9, D(1, 6, 0), 10, D(1, 4, 0), SK_MARK, 0, 2},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 17, 3, 3, 8, D(1, 6, 0), 6, D(2, 6, 0), SK_CHARGE, 0, 2},
+    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 12, 2, 6, 6, D(1, 4, 1), 12, D(1, 3, 0), SK_AIM, 0, 2},
+    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 13, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_HEAL, 0, 2},
+    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 13, 4, 4, 9, D(1, 6, 0), 10, D(1, 4, 0), SK_MARK, 0, 2},
 
     [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 13, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
     [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
