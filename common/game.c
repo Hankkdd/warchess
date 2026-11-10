@@ -37,10 +37,20 @@ const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
     [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 7, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
 };
 
+/* 擊殺分：每個陣營全滅時對方拿到的總分都是 8，人少的陣營每名比較值錢。
+ * 自爆哥布林是 0（它本來就是拿來犧牲的） */
+const int KILL_VALUE[UNIT_TYPE_COUNT] = {
+    [U_SWORDSMAN] = 2,  [U_LONGBOW] = 2,     [U_PRIEST] = 2,       [U_RANGER] = 2,
+    [U_DW_CAPTAIN] = 2, [U_DW_SHIELD] = 2,   [U_DW_GUNNER] = 2,    [U_DW_RUNESMITH] = 1, [U_DW_BERSERKER] = 1,
+    [U_GS_WARBOSS] = 2, [U_GS_GOBLIN] = 0,   [U_GS_AXE] = 1,       [U_GS_SPEAR] = 1,     [U_GS_TROLL] = 2,
+    [U_GS_SHAMAN] = 1,  [U_PL_PRIEST] = 2,   [U_PL_HULK] = 2,      [U_PL_BANNER] = 1,    [U_PL_ARCHER] = 1,
+    [U_PL_LEECH] = 1,   [U_PL_ASSASSIN] = 1,
+};
+
 const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
     [U_SWORDSMAN] = "衝鋒（技能，2 點）：移動力 +2 走到敵人旁邊，接一次近戰",
     [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊傷害加倍",
-    [U_PRIEST] = "治療（技能，1 點）：相鄰隊友回 1d6+2 血，並解除感染",
+    [U_PRIEST] = "治療（技能，1 點）：3 格內的一名隊友回 1d6+2 血，並解除感染",
     [U_RANGER] = "標記（技能，1 點）：射程內一名敵人到回合結束前，全隊攻擊它都取得優勢",
     [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2",
     [U_DW_SHIELD] = "盾牆（被動）：相鄰的隊友被射擊時，射擊方劣勢。不能射擊",
@@ -528,6 +538,22 @@ void round_scores(const GameState *g, int score[NUM_SEATS])
     }
 }
 
+int kill_points(const GameState *g, int seat)
+{
+    int pts = 0;
+    for (int i = 0; i < NUM_UNITS; i++) {
+        const Unit *u = &g->units[i];
+        if (u->present && u->hp <= 0 && seat_of_unit(i) != seat)
+            pts += KILL_VALUE[u->type];
+    }
+    return pts;
+}
+
+int total_score(const GameState *g, int seat)
+{
+    return g->score[seat] + kill_points(g, seat);
+}
+
 /* ---- 驗證 ---- */
 
 ErrCode validate_activate(const GameState *g, int seat, int unit)
@@ -665,7 +691,7 @@ ErrCode validate_heal(const GameState *g, int seat, int unit, int target)
         return E_BAD_STATE;
     if (!is_ally(g, seat, target) || target == unit)
         return E_BAD_TARGET;
-    if (unit_dist(g, unit, target) != 1)
+    if (unit_dist(g, unit, target) > HEAL_RANGE)
         return E_OUT_OF_RANGE;
     const Unit *t = &g->units[target];
     if (t->hp >= stats_of(t)->max_hp && !t->infected)

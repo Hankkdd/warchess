@@ -45,7 +45,8 @@ static void after_action(Match *m, EventList *out)
     emit(m, out, r);
 
     if (finished >= MAX_ROUNDS) {
-        int winner = score[0] > score[1] ? 0 : score[1] > score[0] ? 1 : -1;
+        int t0 = score[0] + kill_points(&m->g, 0), t1 = score[1] + kill_points(&m->g, 1);
+        int winner = t0 > t1 ? 0 : t1 > t0 ? 1 : -1;
         emit_game_over(m, out, winner, OVER_ROUNDS);
     }
 }

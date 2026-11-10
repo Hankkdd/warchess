@@ -287,6 +287,13 @@ int objective_owner(const GameState *g, int i);
 int attack_need(const GameState *g, int attacker, int target, AttackKind kind);
 int attack_mode(const GameState *g, int attacker, int target, AttackKind kind); /* +1 優勢、-1 劣勢 */
 void round_scores(const GameState *g, int score[NUM_SEATS]);
+/* 擊殺分：對方陣亡隊員的 KILL_VALUE 總和，不管是怎麼死的（攻擊、引爆波及、感染）。
+ * 從單位狀態直接算，不另外存，所以 server、client、快照都不用多傳東西 */
+int kill_points(const GameState *g, int seat);
+extern const int KILL_VALUE[UNIT_TYPE_COUNT];
+#define HEAL_RANGE 3 /* 牧師治療的距離 */
+/* 總分 = 據點分（g->score）+ 擊殺分 */
+int total_score(const GameState *g, int seat);
 /* 傷害的最終值：加上各種加成後，再套用目標的減免（腐皮） */
 int final_damage(const GameState *g, int attacker, int target, AttackKind kind, int rolled);
 /* 斧狂戰士命中後波及誰（目標相鄰的另一名敵人，編號最小的）；沒有回傳 -1 */

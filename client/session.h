@@ -37,6 +37,10 @@ typedef struct {
     int room_id;
     int seat;
     char opponent[PROTO_MAX_NAME];
+    int room_n;                  /* 大廳：等人加入的房間（server 的 ROOMS） */
+    int room_ids[PROTO_MAX_ROOMS];
+    char room_host[PROTO_MAX_ROOMS][PROTO_MAX_NAME];
+    long last_list;              /* 上次要房間列表的時間（秒） */
     int ready_sent;
     Faction faction[NUM_SEATS]; /* 房間裡雙方選的陣營（server 的 FACTION 訊息） */
 

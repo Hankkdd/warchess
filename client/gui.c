@@ -897,7 +897,7 @@ static void draw_top_bar(Session *s)
         DrawRectangleRounded((Rectangle){bx, by, bw, bh}, 0.25f, 6, ColorBrightness(c, -0.35f));
         DrawRectangleRoundedLinesEx((Rectangle){bx, by, bw, bh}, 0.25f, 6, 2, c);
         char sc[8];
-        snprintf(sc, sizeof(sc), "%d", g->score[seat]);
+        snprintf(sc, sizeof(sc), "%d", total_score(g, seat));
         float sw = text_w(sc, 40);
         const char *nm = seat_name(s, seat);
         char sub[48];
@@ -954,12 +954,12 @@ static void draw_round_banner(Session *s)
     text(head, x + w / 2 - text_w(head, 26) / 2, y + 12, 26, Fade((Color){255, 220, 80, 255}, alpha));
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         char line[64];
-        snprintf(line, sizeof(line), "%s  +%d  →  %d", seat_name(s, seat), s->round_gain[seat], s->g.score[seat]);
+        snprintf(line, sizeof(line), "%s  +%d  →  %d", seat_name(s, seat), s->round_gain[seat], total_score(&s->g, seat));
         float lx = seat == 0 ? x + 30 : x + w / 2 + 20;
         DrawRectangle((int)lx, (int)(y + 66), 14, 34, Fade(SEAT_COLOR[seat], alpha));
         text(line, lx + 24, y + 68, 26, Fade(TEXT, alpha));
     }
-    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "佔領據點的一方，每個據點得 1 分";
+    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "每個據點 1 分；擊殺得到該隊員的控制值";
     text(hint, x + w / 2 - text_w(hint, 15) / 2, y + h - 26, 15, Fade(DIM, alpha));
 }
 
@@ -1024,7 +1024,7 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
                  st->melee_dmg.bonus ? (st->melee_dmg.bonus == 1 ? "+1" : st->melee_dmg.bonus == 2 ? "+2" : "+3") : "");
     else
         snprintf(melee, sizeof(melee), "不能近戰");
-    snprintf(buf, sizeof(buf), "移動 %d  射程 %d  控制 %d", st->move, st->range, st->ctrl);
+    snprintf(buf, sizeof(buf), "移動 %d  射程 %d  控制 %d  擊殺 %d 分", st->move, st->range, st->ctrl, KILL_VALUE[u->type]);
     text(buf, x, y, 16, (Color){200, 210, 230, 255});
     y += 20;
     snprintf(buf, sizeof(buf), "%s ｜ %s", shoot, melee);
@@ -1175,6 +1175,18 @@ static void lobby_ui(Session *s)
     if (button("加入", (Rectangle){cx + 10, BOARD_Y + 268, 110, 52}, can_join) ||
         (can_join && IsKeyPressed(KEY_ENTER)))
         session_join_room(s, atoi(room_input));
+
+    /* 等人加入的房間：直接點就能加入（中文輸入法開著時打不了數字） */
+    float ly = BOARD_Y + 350;
+    text("等待中的房間", cx - 120, ly, 20, TEXT);
+    if (s->room_n == 0)
+        text("目前沒有，開一間等朋友加入吧", cx - 120, ly + 32, 17, DIM);
+    for (int i = 0; i < s->room_n; i++) {
+        char label[64];
+        snprintf(label, sizeof(label), "房間 %d ・ %s ・ 加入", s->room_ids[i], s->room_host[i]);
+        if (button(label, (Rectangle){cx - 120, ly + 32 + i * 58.0f, 240, 50}, s->phase == PH_LOBBY))
+            session_join_room(s, s->room_ids[i]);
+    }
 }
 
 static void room_ui(Session *s)

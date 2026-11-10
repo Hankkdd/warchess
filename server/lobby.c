@@ -525,6 +525,33 @@ static void do_reconnect(Lobby *L, Client *c, const Cmd *cmd)
     client_send_err(c, E_NO_SUCH_ROOM, "no_session");
 }
 
+/* 等人加入的房間：還在等待、只有一個人、不是對電腦的房 */
+static void list_rooms(Lobby *L, Client *c)
+{
+    SrvMsg m = {.type = SM_ROOMS};
+    pthread_mutex_lock(&L->mu);
+    for (Room *r = L->rooms; r && m.room_n < PROTO_MAX_ROOMS; r = r->next) {
+        pthread_mutex_lock(&r->mu);
+        if (r->state == ROOM_WAITING && r->ai_seat < 0) {
+            Client *host = NULL;
+            int n = 0;
+            for (int k = 0; k < NUM_SEATS; k++)
+                if (r->seats[k]) {
+                    host = r->seats[k];
+                    n++;
+                }
+            if (n == 1 && host != c) {
+                m.room_ids[m.room_n] = r->id;
+                strcpy(m.room_host[m.room_n], host->name);
+                m.room_n++;
+            }
+        }
+        pthread_mutex_unlock(&r->mu);
+    }
+    pthread_mutex_unlock(&L->mu);
+    send_srv(c, &m);
+}
+
 /* ---- 指令分派 ---- */
 
 void client_handle_line(Lobby *L, Client *c, const char *line)
@@ -537,6 +564,10 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
         return;
     }
 
+    if (cmd.type == CMD_LIST_ROOMS) {
+        list_rooms(L, c);
+        return;
+    }
     if (cmd.type == CMD_PING) {
         send_srv(c, &(SrvMsg){.type = SM_PONG});
         return;
@@ -604,6 +635,7 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
         do_game(L, c, &cmd);
         break;
     case CMD_PING:
+    case CMD_LIST_ROOMS:
         break; /* 上面處理過 */
     }
 }

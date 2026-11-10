@@ -38,6 +38,8 @@ int proto_split(char *line, char *argv[], int max);
 
 #define PROTO_TOKEN_LEN 16 /* 重連用的 token：8 個十六進位字元 */
 
+#define PROTO_MAX_ROOMS 8 /* ROOMS 最多列幾間 */
+
 typedef enum {
     CMD_HELLO = 0,
     CMD_RECONNECT,
@@ -60,6 +62,7 @@ typedef enum {
     CMD_SYNC,
     CMD_LEAVE,
     CMD_PING,
+    CMD_LIST_ROOMS, /* 要等待中的房間列表（大廳用，點一下就能加入，不用打房號） */
 } CmdType;
 
 typedef struct {
@@ -94,6 +97,7 @@ typedef enum {
     SM_EVENT,         /* ev：EV_* 與 GAME_OVER */
     SM_ERR,           /* err message */
     SM_PONG,
+    SM_ROOMS,         /* n 然後 n 組 room_id host：等人加入的房間 */
 } SrvMsgType;
 
 typedef struct {
@@ -111,6 +115,9 @@ typedef struct {
     Event ev;
     ErrCode err;
     char message[64]; /* ERR 的說明，單一 token */
+    int room_n;       /* ROOMS */
+    int room_ids[PROTO_MAX_ROOMS];
+    char room_host[PROTO_MAX_ROOMS][PROTO_MAX_NAME];
 } SrvMsg;
 
 ErrCode parse_srv(const char *line, SrvMsg *out);

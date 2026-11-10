@@ -413,6 +413,16 @@ static void test_srv_roundtrip(void)
           m.faction == FAC_GREENSKIN);
     CHECK(parse_srv("TIMER 45 12", &m) == OK && m.limit == 45);
     CHECK(parse_srv("EV_MOVE 1 2", &m) == E_PARSE);
+    CHECK(parse_srv("ROOMS 2 3 hank 7 bro", &m) == OK && m.type == SM_ROOMS && m.room_n == 2 &&
+          m.room_ids[1] == 7 && strcmp(m.room_host[0], "hank") == 0);
+    CHECK(parse_srv("ROOMS 0", &m) == OK && m.room_n == 0);
+    CHECK(parse_srv("ROOMS 2 3 hank", &m) == E_PARSE);
+    char rb[128];
+    parse_srv("ROOMS 1 3 hank", &m);
+    fmt_srv(rb, sizeof(rb), &m);
+    CHECK(strcmp(rb, "ROOMS 1 3 hank\n") == 0);
+    Cmd lc;
+    CHECK(parse_cmd("LIST_ROOMS", &lc) == OK && lc.type == CMD_LIST_ROOMS);
 }
 
 static void test_snapshot_roundtrip(void)
@@ -443,6 +453,28 @@ static void test_snapshot_roundtrip(void)
     CHECK(strcmp(buf, again) == 0);
     CHECK(m.snap.faction[0] == FAC_GREENSKIN && m.snap.rage[0] == 4 && m.snap.counter == 1);
     CHECK(!m.snap.units[14].present && m.snap.units[14].owner_seat == 1);
+}
+
+static void test_kill_points(void)
+{
+    GameState g = setup(FAC_KINGDOM, FAC_GREENSKIN);
+    CHECK(kill_points(&g, 0) == 0 && kill_points(&g, 1) == 0);
+    g.score[0] = 3;
+    g.units[8].hp = 0;   /* 戰酋：控制值 2 */
+    g.units[9].hp = -3;  /* 斧手：1 */
+    g.units[12].hp = 0;  /* 自爆哥布林：0 */
+    g.units[1].hp = 0;   /* 王國的長弓手：2，算給席位 1 */
+    CHECK(kill_points(&g, 0) == 3);
+    CHECK(kill_points(&g, 1) == 2);
+    CHECK(total_score(&g, 0) == 6 && total_score(&g, 1) == 2);
+    /* 快照帶著陣亡的隊員，重新同步後擊殺分不會不見 */
+    char buf[PROTO_MAX_LINE];
+    int n = fmt_snapshot(buf, sizeof(buf), &g);
+    buf[n - 1] = '\0';
+    SrvMsg m;
+    CHECK(parse_srv(buf, &m) == OK);
+    m.snap.map = g.map;
+    CHECK(total_score(&m.snap, 0) == 6 && total_score(&m.snap, 1) == 2);
 }
 
 /* ---- server 對局狀態機 ---- */
@@ -610,6 +642,7 @@ int main(void)
     test_parse_cmd();
     test_srv_roundtrip();
     test_snapshot_roundtrip();
+    test_kill_points();
     test_match_basics();
     test_match_rage();
     test_match_forfeit();

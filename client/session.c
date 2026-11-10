@@ -93,6 +93,11 @@ void session_tick(Session *s, long now)
         send_cmd(s, (Cmd){.type = CMD_PING});
         s->last_ping = now;
     }
+    /* 在大廳時每 2 秒更新一次房間列表 */
+    if (s->phase == PH_LOBBY && now - s->last_list >= 2) {
+        send_cmd(s, (Cmd){.type = CMD_LIST_ROOMS});
+        s->last_list = now;
+    }
 }
 
 int session_closed(Session *s)
@@ -258,7 +263,13 @@ static void on_event(Session *s, const Event *e)
     }
 
     int prev_score[NUM_SEATS] = {s->g.score[0], s->g.score[1]};
+    int prev_kill[NUM_SEATS] = {kill_points(&s->g, 0), kill_points(&s->g, 1)};
     apply_event(&s->g, e);
+    for (int k = 0; k < NUM_SEATS; k++) {
+        int d = kill_points(&s->g, k) - prev_kill[k];
+        if (d > 0)
+            add_log(s, "%s 擊殺 +%d 分", k == s->seat ? "你" : "對手", d);
+    }
     if (e->type == EV_ROUND) {
         s->round_serial++;
         s->round_done = e->round;
@@ -392,6 +403,11 @@ void session_handle_line(Session *s, const char *line)
             session_sync(s);
         break;
     case SM_PONG:
+        break;
+    case SM_ROOMS:
+        s->room_n = m.room_n;
+        memcpy(s->room_ids, m.room_ids, sizeof(s->room_ids));
+        memcpy(s->room_host, m.room_host, sizeof(s->room_host));
         break;
     }
     s->changed = 1;

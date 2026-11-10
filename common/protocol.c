@@ -151,6 +151,7 @@ static const char *CMD_NAMES[] = {
     [CMD_SYNC] = "SYNC",
     [CMD_LEAVE] = "LEAVE",
     [CMD_PING] = "PING",
+    [CMD_LIST_ROOMS] = "LIST_ROOMS",
 };
 #define NUM_CMDS ((int)(sizeof(CMD_NAMES) / sizeof(CMD_NAMES[0])))
 
@@ -316,6 +317,17 @@ int fmt_srv(char *buf, size_t sz, const SrvMsg *m)
     case SM_EVENT:         return fmt_event(buf, sz, &m->ev);
     case SM_ERR:           return fmt_err(buf, sz, m->err, m->message);
     case SM_PONG:          return put(buf, sz, "PONG\n");
+    case SM_ROOMS: {
+        int n = put(buf, sz, "ROOMS %d", m->room_n);
+        for (int i = 0; i < m->room_n && n >= 0; i++) {
+            int k = put(buf + n, sz - n, " %d %s", m->room_ids[i], m->room_host[i]);
+            n = k < 0 ? -1 : n + k;
+        }
+        if (n < 0)
+            return -1;
+        int k = put(buf + n, sz - n, "\n");
+        return k < 0 ? -1 : n + k;
+    }
     }
     return -1;
 }
@@ -535,6 +547,15 @@ ErrCode parse_srv(const char *line, SrvMsg *m)
     } else if (strcmp(t, "PONG") == 0) {
         m->type = SM_PONG;
         ok = a.argc == 1;
+    } else if (strcmp(t, "ROOMS") == 0) {
+        m->type = SM_ROOMS;
+        ok = a.argc >= 2 && to_int(a.argv[1], &m->room_n) && m->room_n >= 0 && m->room_n <= PROTO_MAX_ROOMS &&
+             a.argc == 2 + 2 * m->room_n;
+        for (int i = 0; ok && i < m->room_n; i++) {
+            ok = to_int(a.argv[2 + 2 * i], &m->room_ids[i]) && valid_name(a.argv[3 + 2 * i]);
+            if (ok)
+                strcpy(m->room_host[i], a.argv[3 + 2 * i]);
+        }
     } else {
         m->type = SM_EVENT;
         ok = parse_event(&a, &m->ev);

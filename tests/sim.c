@@ -42,8 +42,8 @@ static int play(const Map *map, Faction f0, Faction f1, unsigned seed, int *wipe
     }
     *wiped = seat_wiped_out(&m.g, 0) || seat_wiped_out(&m.g, 1);
     *rounds = m.g.round > MAX_ROUNDS ? MAX_ROUNDS : m.g.round;
-    score[0] = m.g.score[0];
-    score[1] = m.g.score[1];
+    score[0] = total_score(&m.g, 0);
+    score[1] = total_score(&m.g, 1);
     return m.g.winner_seat;
 }
 

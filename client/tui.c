@@ -35,7 +35,7 @@ static void print_board(const Session *s)
 {
     const GameState *g = &s->g;
     printf("\n第 %d 回合  比分 %d : %d  輪到席位 %d%s\n", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round,
-           g->score[0], g->score[1], g->turn_seat, g->turn_seat == s->seat ? "（你）" : "");
+           total_score(g, 0), total_score(g, 1), g->turn_seat, g->turn_seat == s->seat ? "（你）" : "");
     /* 每格 5 欄寬：代號是一個中文字（2 欄）加上兩位數的編號 */
     printf("    ");
     for (int x = 0; x < MAP_W; x++)
