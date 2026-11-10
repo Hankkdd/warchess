@@ -14,6 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef PLATFORM_WEB
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#endif
 
 #define VIEW_W 820 /* 3D 棋盤的視窗大小 */
 #define VIEW_H 560
@@ -45,6 +49,17 @@ static const Color DIM = {150, 150, 160, 255};
 
 #define MAX_GLYPHS 4096
 #define FONT_PX 40 /* 載入時的大小，畫的時候再縮放 */
+
+/* 畫面縮放倍率，見 update_scale() */
+static float g_scale = 1;
+
+/* 每一幀開始、以及畫完 3D 之後都要重新套用（EndMode3D 會把矩陣重設） */
+static void apply_scale(void)
+{
+    if (g_scale != 1)
+        rlScalef(g_scale, g_scale, 1);
+}
+
 static Font cjk, latin;
 static int cjk_ok = 0, latin_ok = 0;
 static int glyphs[MAX_GLYPHS];
@@ -812,7 +827,8 @@ static void draw_board(Session *s, int flash)
     BeginMode3D(cam);
     /* 只畫在左邊的棋盤區域，投影照這個區域的比例重設 */
     rlDrawRenderBatchActive();
-    rlViewport(BOARD_X, GetScreenHeight() - BOARD_Y - VIEW_H, VIEW_W, VIEW_H);
+    float k = g_scale;
+    rlViewport((int)(BOARD_X * k), (int)(GetScreenHeight() - (BOARD_Y + VIEW_H) * k), (int)(VIEW_W * k), (int)(VIEW_H * k));
     rlMatrixMode(RL_PROJECTION);
     rlLoadIdentity();
     double top = cam.fovy / 2.0, right = top * VIEW_W / (double)VIEW_H;
@@ -832,6 +848,7 @@ static void draw_board(Session *s, int flash)
     rlDrawRenderBatchActive();
     EndMode3D();
     rlViewport(0, 0, GetScreenWidth(), GetScreenHeight());
+    apply_scale();
 
     draw_overlay2d(s);
     check_new_dice(s);
@@ -1373,6 +1390,35 @@ static void over_ui(Session *s)
 
 /* ---- 主迴圈：拆成初始化、每一幀、收尾，網頁版由瀏覽器每一幀呼叫 gui_frame ---- */
 
+/* 畫面縮放：版面一律用 WIN_W × WIN_H 的邏輯座標排，畫的時候整個乘上 g_scale。
+ * 網頁版依視窗大小和螢幕縮放（devicePixelRatio）用實際的像素數畫，不然瀏覽器會把小畫布拉大，看起來很糊。
+ * 桌面版維持 1。g_scale 宣告在檔案開頭。 */
+
+static void update_scale(void)
+{
+#ifdef PLATFORM_WEB
+    static double last_fit = 1, last_dpr = 1;
+    double dpr = emscripten_get_device_pixel_ratio();
+    double fx = emscripten_run_script_int("window.innerWidth") / (double)WIN_W;
+    double fy = (emscripten_run_script_int("window.innerHeight") - 30) / (double)WIN_H; /* 留一行給下面的說明文字 */
+    double fit = fx < fy ? fx : fy;
+    if (fit < 0.4)
+        fit = 0.4;
+    if (fabs(fit - last_fit) < 0.005 && fabs(dpr - last_dpr) < 0.005)
+        return;
+    last_fit = fit;
+    last_dpr = dpr;
+    double k = fit * dpr;
+    if (k > 4)
+        k = 4;
+    g_scale = (float)k;
+    SetWindowSize((int)(WIN_W * k + 0.5), (int)(WIN_H * k + 0.5));
+    /* 畫布的像素數是 k 倍，但在頁面上只佔 fit 倍的 CSS 大小 */
+    emscripten_set_element_css_size("#canvas", WIN_W * fit, WIN_H * fit);
+    SetMouseScale(1.0f / g_scale, 1.0f / g_scale); /* 滑鼠座標換回邏輯座標 */
+#endif
+}
+
 static const char *g_shot_path;
 static int frames_playing, frames_total, frames_reconnecting;
 static int shot_done, shot_wait = -1; /* 條件成立後再等幾幀才拍，讓新出現的字先載入 */
@@ -1414,8 +1460,10 @@ int gui_frame(App *a)
     if (s->phase == PH_RECONNECTING)
         frames_reconnecting++;
 
+    update_scale();
     BeginDrawing();
     ClearBackground(BG);
+    apply_scale();
     draw_top_bar(s);
     int flash = s->last_shot_target >= 0 && (int)(GetTime() * 6) % 2 == 0;
     switch (s->phase) {
