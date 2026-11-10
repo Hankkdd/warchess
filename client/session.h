@@ -53,6 +53,13 @@ typedef struct {
     /* 最近一次攻擊，給畫面播特效：fx_serial 每次攻擊加 1，畫面看到變了就播一次 */
     int fx_serial;
     int fx_from, fx_to, fx_hit, fx_melee;
+    int fx_charge;              /* 這次攻擊是衝鋒 */
+    int fx_roll, fx_roll2;      /* d20；fx_roll2 是優勢或劣勢的第二顆，沒有就是 0 */
+    int fx_need, fx_dmg;
+    int fx_mode;                /* +1 優勢、-1 劣勢、0 一般 */
+    /* 最近一次治療 */
+    int heal_serial;
+    int heal_target, heal_amount;
     int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
 
     long last_ping;

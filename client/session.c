@@ -243,6 +243,17 @@ static void on_event(Session *s, const Event *e)
         s->fx_to = e->target;
         s->fx_hit = e->hit;
         s->fx_melee = e->type == EV_CHARGE || e->kind == ATK_MELEE;
+        s->fx_charge = e->type == EV_CHARGE;
+        s->fx_roll = e->roll;
+        s->fx_roll2 = e->roll2;
+        s->fx_need = e->need;
+        s->fx_dmg = e->dmg;
+        s->fx_mode = attack_mode(&s->g, e->unit, e->target, e->kind); /* 套用後算也一樣：位置與標記都沒變 */
+    }
+    if (e->type == EV_HEAL) {
+        s->heal_serial++;
+        s->heal_target = e->target;
+        s->heal_amount = e->amount;
     }
     describe_event(s, e);
     s->pending = 0;

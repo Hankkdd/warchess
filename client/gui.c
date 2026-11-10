@@ -165,13 +165,14 @@ static void load_fonts(const char *want_cjk)
         fprintf(stderr, "找不到中文字型，中文會顯示成問號；用 -f 指定一個 .ttf\n");
 
     if (l) {
-        int cps[136], k = 0;
+        int cps[140], k = 0;
         for (int i = 32; i < 127; i++)
             cps[k++] = i;
         cps[k++] = 0xB7;   /* · */
         cps[k++] = 0x2026; /* … */
         for (int a = 0x2190; a <= 0x2193; a++)
             cps[k++] = a; /* ← ↑ → ↓ */
+        cps[k++] = 0x2265; /* ≥ */
         latin = LoadFontEx(l, FONT_PX, cps, k);
         SetTextureFilter(latin.texture, TEXTURE_FILTER_BILINEAR);
         latin_ok = latin.glyphCount > 0;
@@ -587,6 +588,157 @@ static void draw_overlay2d(Session *s)
     }
 }
 
+/* ---- 擲骰動畫 ----
+ * 每次攻擊：棋盤上方跳出面板，d20 先滾 0.55 秒再停在結果，接著顯示命中與傷害；
+ * 目標頭上浮出 -傷害 或 MISS。治療浮出 +回復量。 */
+
+#define DICE_ROLL_SEC 0.55
+#define DICE_SHOW_SEC 2.1
+#define FLOAT_SEC 1.3
+
+static int dice_seen = 0, heal_seen = 0;
+static double dice_t0 = -10;
+static struct {
+    int from, to, hit, melee, charge, roll, roll2, need, dmg, mode;
+} dice;
+
+typedef struct {
+    int unit;
+    char text[16];
+    Color color;
+    double t0;
+} FloatText;
+static FloatText floats[8];
+static int float_next = 0;
+
+static void add_float(int unit, const char *t, Color c, double t0)
+{
+    FloatText *f = &floats[float_next++ % 8];
+    f->unit = unit;
+    snprintf(f->text, sizeof(f->text), "%s", t);
+    f->color = c;
+    f->t0 = t0;
+}
+
+static void check_new_dice(Session *s)
+{
+    double now = GetTime();
+    if (s->fx_serial != dice_seen) {
+        dice_seen = s->fx_serial;
+        dice_t0 = now;
+        dice.from = s->fx_from;
+        dice.to = s->fx_to;
+        dice.hit = s->fx_hit;
+        dice.melee = s->fx_melee;
+        dice.charge = s->fx_charge;
+        dice.roll = s->fx_roll;
+        dice.roll2 = s->fx_roll2;
+        dice.need = s->fx_need;
+        dice.dmg = s->fx_dmg;
+        dice.mode = s->fx_mode;
+        char t[16];
+        if (dice.hit)
+            snprintf(t, sizeof(t), "-%d", dice.dmg);
+        else
+            snprintf(t, sizeof(t), "MISS");
+        add_float(dice.to, t, dice.hit ? (Color){255, 80, 70, 255} : (Color){220, 220, 220, 255},
+                  now + DICE_ROLL_SEC);
+    }
+    if (s->heal_serial != heal_seen) {
+        heal_seen = s->heal_serial;
+        char t[16];
+        snprintf(t, sizeof(t), "+%d", s->heal_amount);
+        add_float(s->heal_target, t, (Color){90, 235, 120, 255}, now);
+    }
+}
+
+/* 一顆 d20：六角形加上數字；dim 表示這顆沒被採用 */
+static void draw_die(Vector2 c, int value, Color edge, int dim)
+{
+    Color face = dim ? (Color){60, 60, 66, 255} : (Color){245, 240, 225, 255};
+    DrawPoly(c, 6, 30, 0, face);
+    DrawPolyLinesEx(c, 6, 30, 0, 3, dim ? (Color){100, 100, 110, 255} : edge);
+    char n[8];
+    snprintf(n, sizeof(n), "%d", value);
+    float w = text_w(n, 28);
+    text(n, c.x - w / 2, c.y - 15, 28, dim ? (Color){130, 130, 140, 255} : (Color){30, 30, 36, 255});
+    if (dim) /* 沒採用的打叉 */
+        DrawLineEx((Vector2){c.x - 22, c.y - 22}, (Vector2){c.x + 22, c.y + 22}, 3, (Color){200, 80, 80, 255});
+}
+
+static void draw_dice_panel(Session *s)
+{
+    double t = GetTime() - dice_t0;
+    if (t > DICE_SHOW_SEC)
+        return;
+    GameState *g = &s->g;
+    float alpha = t > DICE_SHOW_SEC - 0.3 ? (float)((DICE_SHOW_SEC - t) / 0.3) : 1.0f;
+    int rolling = t < DICE_ROLL_SEC;
+
+    /* 放在棋盤右下角：那裡通常是空的，不會蓋住單位和浮動數字 */
+    float w = 360, h = 136, x = BOARD_X + VIEW_W - w - 10, y = BOARD_Y + VIEW_H - h - 10;
+    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.12f, 8, Fade((Color){18, 20, 26, 255}, 0.88f * alpha));
+    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.12f, 8, 2,
+                                Fade(SEAT_COLOR[seat_of_unit(dice.from)], alpha));
+
+    char head[96];
+    const Unit *a = &g->units[dice.from], *d = &g->units[dice.to];
+    const char *verb = dice.charge ? "衝鋒" : dice.melee ? "近戰" : "射擊";
+    snprintf(head, sizeof(head), "%c%d %s %s → %c%d %s", TYPE_CHAR[a->type], dice.from, UNIT_STATS[a->type].label, verb,
+             TYPE_CHAR[d->type], dice.to, UNIT_STATS[d->type].label);
+    text(head, x + 14, y + 10, 18, Fade(TEXT, alpha));
+
+    /* 滾動中：每 0.05 秒換一個亂數；停下來後顯示真正的點數 */
+    int spin = (int)(GetTime() * 20);
+    int r1 = rolling ? 1 + (spin * 7 + 3) % 20 : dice.roll;
+    int r2 = rolling ? 1 + (spin * 13 + 11) % 20 : dice.roll2;
+    int two = dice.roll2 > 0;
+    int used = !two ? 1 : dice.mode > 0 ? (dice.roll >= dice.roll2 ? 1 : 2) : (dice.roll <= dice.roll2 ? 1 : 2);
+    Color edge = rolling ? (Color){200, 200, 210, 255} : dice.hit ? (Color){255, 200, 60, 255} : (Color){150, 150, 160, 255};
+
+    float dy = y + 72;
+    draw_die((Vector2){x + 52, dy}, r1, edge, !rolling && two && used != 1);
+    if (two)
+        draw_die((Vector2){x + 122, dy}, r2, edge, !rolling && used != 2);
+    float tx = x + (two ? 168 : 98);
+    char need[32];
+    snprintf(need, sizeof(need), "需要 ≥ %d", dice.need);
+    text(need, tx, dy - 30, 20, Fade(DIM, alpha));
+    if (two)
+        text(dice.mode > 0 ? "優勢：取高" : "劣勢：取低", tx, dy - 6, 17,
+             Fade(dice.mode > 0 ? (Color){120, 220, 140, 255} : (Color){240, 150, 90, 255}, alpha));
+
+    if (!rolling) {
+        char res[32];
+        if (dice.hit)
+            snprintf(res, sizeof(res), "命中！ 傷害 %d", dice.dmg);
+        else
+            snprintf(res, sizeof(res), "沒中");
+        text(res, tx, dy + 18, 28,
+             Fade(dice.hit ? (Color){255, 210, 70, 255} : (Color){170, 170, 180, 255}, alpha));
+    }
+}
+
+static void draw_floats(Session *s)
+{
+    double now = GetTime();
+    for (int i = 0; i < 8; i++) {
+        FloatText *f = &floats[i];
+        double t = now - f->t0;
+        if (t < 0 || t > FLOAT_SEC || !f->text[0])
+            continue;
+        Vector3 b = unit_base(&s->g, f->unit);
+        Vector2 p = GetWorldToScreenEx((Vector3){b.x, b.y + 1.0f * UNIT_SCALE, b.z}, cam, VIEW_W, VIEW_H);
+        p.x += BOARD_X;
+        p.y += BOARD_Y - 26 - (float)(t / FLOAT_SEC) * 44;
+        float alpha = t > FLOAT_SEC - 0.4 ? (float)((FLOAT_SEC - t) / 0.4) : 1.0f;
+        float size = t < 0.15 ? 26 + (float)(0.15 - t) * 80 : 26; /* 剛出現時大一點再縮回來 */
+        float w = text_w(f->text, size);
+        text(f->text, p.x - w / 2 + 2, p.y + 2, size, Fade(BLACK, 0.6f * alpha)); /* 陰影 */
+        text(f->text, p.x - w / 2, p.y, size, Fade(f->color, alpha));
+    }
+}
+
 static void draw_board(Session *s, int flash)
 {
     GameState *g = &s->g;
@@ -621,6 +773,9 @@ static void draw_board(Session *s, int flash)
     rlViewport(0, 0, GetScreenWidth(), GetScreenHeight());
 
     draw_overlay2d(s);
+    check_new_dice(s);
+    draw_floats(s);
+    draw_dice_panel(s);
     text("← → 旋轉視角", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 

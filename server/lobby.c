@@ -631,7 +631,9 @@ static void ai_step(Lobby *L, Room *r, long long now)
         }
         broadcast_events(r, &out);
         after_events(L, r);
-        r->ai_next_ms = now + L->ai_delay_ms;
+        /* 攻擊之後多停一下，讓玩家看完擲骰動畫 */
+        int attacked = out.n > 0 && (out.ev[0].type == EV_ATTACK || out.ev[0].type == EV_CHARGE);
+        r->ai_next_ms = now + L->ai_delay_ms + (attacked && L->ai_delay_ms > 0 ? 1000 : 0);
         if (L->ai_delay_ms > 0)
             return;
     }
