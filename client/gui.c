@@ -1146,6 +1146,58 @@ static void draw_objective_tip(Session *s)
 
 static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
 
+/* 滑鼠指著空的地形格：顯示地形名稱與效果（指著單位或據點時讓給它們的提示） */
+static void draw_terrain_tip(Session *s)
+{
+    const GameState *g = &s->g;
+    if (hover_x < 0 || unit_at(g, hover_x, hover_y) >= 0 || hover_objective(g) >= 0)
+        return;
+    const char *name, *l1, *l2;
+    Color col;
+    switch (g->map.tiles[hover_y][hover_x]) {
+    case TILE_FOREST:
+        name = "森林";
+        l1 = "移動花 2 點";
+        l2 = "掩體：射擊躲在這裡的單位時，射擊方劣勢（擲兩次取低）；近戰不受影響";
+        col = (Color){110, 190, 100, 255};
+        break;
+    case TILE_MOUNTAIN:
+        name = "山地";
+        l1 = "移動花 3 點";
+        l2 = "掩體：射擊躲在這裡的單位時，射擊方劣勢（擲兩次取低）；近戰不受影響";
+        col = (Color){190, 160, 130, 255};
+        break;
+    case TILE_RIVER:
+        name = "河流";
+        l1 = "不能走，只能從渡口過河";
+        l2 = "不擋射擊";
+        col = (Color){100, 160, 230, 255};
+        break;
+    default:
+        name = "平地";
+        l1 = "移動花 1 點";
+        l2 = "沒有掩體";
+        col = (Color){220, 210, 180, 255};
+        break;
+    }
+    float w = text_w(l2, 15);
+    if (text_w(l1, 16) > w)
+        w = text_w(l1, 16);
+    w += 24;
+    float h = 76;
+    Vector2 m = GetMousePosition();
+    float x = m.x + 18, y = m.y + 18;
+    if (x + w > BOARD_X + VIEW_W)
+        x = m.x - w - 12;
+    if (y + h > BOARD_Y + VIEW_H)
+        y = m.y - h - 12;
+    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.12f, 6, Fade((Color){14, 16, 22, 255}, 0.92f));
+    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.12f, 6, 1.5f, col);
+    text(name, x + 12, y + 6, 19, col);
+    text(l1, x + 12, y + 32, 16, TEXT);
+    text(l2, x + 12, y + 53, 15, DIM);
+}
+
 static void draw_overlay2d(Session *s)
 {
     GameState *g = &s->g;
@@ -1400,6 +1452,7 @@ static void draw_board(Session *s, int flash)
     draw_dice_panel(s);
     draw_round_banner(s);
     draw_objective_tip(s);
+    draw_terrain_tip(s);
     text("WASD 平移  右鍵拖曳旋轉  滾輪縮放  R 重設", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
 }
 
