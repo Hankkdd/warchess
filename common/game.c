@@ -11,25 +11,25 @@
 
 /*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 12, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 18, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
     [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 7, 2, 6, 5, D(1, 6, 2), 10, D(1, 4, 0), SK_AIM, 0, 2},
     [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 8, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 1), SK_HEAL, 0, 2},
     [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 8, 4, 4, 8, D(1, 6, 1), 8, D(1, 6, 0), SK_MARK, 0, 2},
 
-    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 13, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
+    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 19, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
     [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
     [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 9, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
     [U_DW_RUNESMITH] = {"DW_RUNESMITH", "弩手", FAC_DWARF, 9, 3, 4, 8, D(1, 6, 0), 9, D(1, 4, 0), SK_NONE, 0, 2},
     [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 11, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
 
-    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 11, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
+    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 17, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
     [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 3, 4, 0, 0, NO_DICE, 0, NO_DICE, SK_EXPLODE, 0, 0},
     [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 7, 3, 0, 0, NO_DICE, 7, D(1, 6, 1), SK_NONE, 0, 1},
     [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 7, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 0), SK_NONE, PA_PIERCE, 1},
     [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 14, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
     [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 6, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
 
-    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 11, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
+    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 17, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
     [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 19, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
     [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 10, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
     [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 8, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
@@ -74,7 +74,7 @@ const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
 const char *const FACTION_DESC[FACTION_COUNT] = {
     [FAC_KINGDOM] = "王國遊騎隊：4 名精英，每人一個專屬技能；聖甲（受到的攻擊傷害 −1，最少 1）",
     [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可以射擊兩次或近戰兩次）",
-    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（每次啟動的第一次攻擊沒中，自動重擲一次）、衝鋒（先移動再近戰，傷害 +2）",
+    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（每次啟動的第一次攻擊擲出大失誤，自動重擲一次）、衝鋒（先移動再近戰，傷害 +2）",
     [FAC_PLAGUE] = "腐沼教團：感染（打中就感染：受到的攻擊傷害 +2，治療才會解除）、腐皮（單次 3 點以上的傷害減 1）",
 };
 
@@ -110,10 +110,31 @@ const char *err_name(ErrCode e)
 
 const char *over_reason_name(OverReason r)
 {
-    static const char *names[] = {"wipeout", "rounds", "surrender", "disconnect"};
+    static const char *names[] = {"wipeout", "rounds", "surrender", "disconnect", "commander"};
     if ((unsigned)r >= sizeof(names) / sizeof(names[0]))
         return "unknown";
     return names[r];
+}
+
+static const char *MODE_NAMES[MODE_COUNT] = {"DECAP", "WIPE"};
+static const char *MODE_LABELS[MODE_COUNT] = {"斬首", "殲滅"};
+
+const char *mode_name(GameMode m)
+{
+    return (unsigned)m < MODE_COUNT ? MODE_NAMES[m] : "DECAP";
+}
+
+const char *mode_label(GameMode m)
+{
+    return (unsigned)m < MODE_COUNT ? MODE_LABELS[m] : "斬首";
+}
+
+int mode_from_name(const char *name)
+{
+    for (int m = 0; m < MODE_COUNT; m++)
+        if (strcmp(name, MODE_NAMES[m]) == 0)
+            return m;
+    return -1;
 }
 
 int faction_from_name(const char *name)
@@ -449,18 +470,52 @@ static int ally_with_passive_near(const GameState *g, int seat, int passive, int
     return 0;
 }
 
-int attack_need(const GameState *g, int attacker, int target, AttackKind kind)
+int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind)
 {
     const Unit *a = &g->units[attacker];
     const Unit *t = &g->units[target];
     const UnitStats *s = stats_of(a);
-    int need = kind == ATK_SHOOT ? s->shoot_need + distance(a->x, a->y, t->x, t->y) / 2 : s->melee_need;
+    /* 兵種原本的命中門檻換算成擅不擅長：6 以下 +1、11 以上 −1 */
+    int need = kind == ATK_SHOOT ? s->shoot_need : s->melee_need;
+    int b = need <= 6 ? 1 : need >= 11 ? -1 : 0;
+    if (kind == ATK_SHOOT && distance(a->x, a->y, t->x, t->y) >= 4)
+        b -= 1; /* 遠距離 */
     if (ally_with_passive_near(g, t->owner_seat, PA_STENCH, a->x, a->y, 2, -1))
-        need += 2; /* 腐臭 */
-    need += a->buff_need; /* 號令 */
+        b -= 1; /* 腐臭 */
+    if (a->buff_need < 0)
+        b += 1; /* 號令 */
     if (kind == ATK_SHOOT && (s->passive & PA_VOLLEY) && g->active_unit == attacker && g->shots >= 1)
-        need -= 2; /* 齊射 */
-    return need > DICE_SIDES ? DICE_SIDES : need < 2 ? 2 : need;
+        b += 1; /* 齊射 */
+    return b > 2 ? 2 : b < -2 ? -2 : b;
+}
+
+int fate_damage(int fate, int rolled)
+{
+    if (fate <= 1)
+        return 0;
+    if (fate >= 6)
+        return rolled * 2;
+    if (fate >= 4)
+        return rolled + (rolled + 1) / 2;
+    return rolled;
+}
+
+const char *fate_name(int fate)
+{
+    return fate <= 1 ? "大失誤" : fate >= 6 ? "爆擊" : fate >= 4 ? "重擊" : "普通";
+}
+
+int is_commander(UnitType t)
+{
+    return t == U_SWORDSMAN || t == U_DW_CAPTAIN || t == U_GS_WARBOSS || t == U_PL_PRIEST;
+}
+
+int commander_of(const GameState *g, int seat)
+{
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+        if (g->units[i].present && is_commander(g->units[i].type))
+            return i;
+    return -1;
 }
 
 int attack_mode(const GameState *g, int attacker, int target, AttackKind kind)
@@ -534,13 +589,9 @@ int drain_heal_target(const GameState *g, int unit)
 
 void round_scores(const GameState *g, int score[NUM_SEATS])
 {
+    /* 第二版規則沒有據點分，分數只有擊殺分（kill_points 另外算） */
     score[0] = g->score[0];
     score[1] = g->score[1];
-    for (int i = 0; i < g->map.obj_n; i++) {
-        int owner = objective_owner(g, i);
-        if (owner >= 0)
-            score[owner]++;
-    }
 }
 
 int kill_points(const GameState *g, int seat)
@@ -770,20 +821,14 @@ ErrCode validate_pass(const GameState *g, int seat)
 
 /* ---- 套用事件 ---- */
 
-/* 決定下一個輪到誰：
- *   對方還有隊員沒動 → 換對方
- *   對方都動完了、我方還有 → 對方有能反擊的隊員就給對方一次反擊機會，不然我方繼續
- *   雙方都動完 → 回合結束（由 server 送 EV_ROUND） */
+/* 決定下一個輪到誰；雙方都動完 → 回合結束（由 server 送 EV_ROUND） */
 static void next_turn(GameState *g)
 {
-    int cur = g->turn_seat, other = 1 - cur;
+    /* 對方還有隊員沒動就換對方，不然我方繼續（第二版規則拿掉了反擊） */
+    int other = 1 - g->turn_seat;
     g->counter = 0;
-    if (can_activate_any(g, other)) {
+    if (can_activate_any(g, other))
         g->turn_seat = other;
-    } else if (can_activate_any(g, cur) && can_counter_any(g, other)) {
-        g->turn_seat = other;
-        g->counter = 1;
-    }
 }
 
 static void finish_activation(GameState *g)
@@ -895,6 +940,7 @@ static void apply_skill(GameState *g, const Event *ev)
 
 void apply_event(GameState *g, const Event *ev)
 {
+    g->followup = 0;
     switch (ev->type) {
     case EV_ACTIVATE: {
         Unit *u = &g->units[ev->unit];
@@ -956,6 +1002,29 @@ void apply_event(GameState *g, const Event *ev)
         g->active_unit = ev->unit; /* 還沒選人時，等於這名隊員啟動後馬上結束 */
         finish_activation(g);
         break;
+    case EV_FUMBLE:
+        if (ev->target >= 0 && ev->amount > 0)
+            hurt(&g->units[ev->target], ev->amount);
+        /* 滑倒、或出糗的人自己倒下：這次行動直接結束 */
+        if (g->active_unit == ev->unit && (ev->aux == FUMBLE_SLIP || !unit_alive(&g->units[ev->unit])))
+            finish_activation(g);
+        break;
+    case EV_KNOCK: {
+        Unit *u = &g->units[ev->unit];
+        if (ev->aux == KNOCK_MOVED || ev->aux == KNOCK_DROWN) {
+            u->x = ev->x;
+            u->y = ev->y;
+        }
+        if (ev->aux == KNOCK_DROWN)
+            u->hp = 0;
+        else if (ev->amount > 0)
+            hurt(u, ev->amount);
+        if (ev->aux == KNOCK_UNIT && ev->target >= 0)
+            hurt(&g->units[ev->target], ev->amount);
+        if (g->active_unit >= 0 && !unit_alive(&g->units[g->active_unit]))
+            finish_activation(g); /* 撞到的剛好是正在行動的人而且撞死了 */
+        break;
+    }
     case EV_ROUND:
         g->score[0] = ev->score0;
         g->score[1] = ev->score1;
@@ -986,5 +1055,7 @@ void apply_event(GameState *g, const Event *ev)
         g->counter = 0;
         break;
     }
+    if (ev->type == EV_ATTACK || ev->type == EV_CHARGE) /* 規則跟 server 的 attack_followup 一樣 */
+        g->followup = !ev->hit || (ev->need >= FATE_SIDES && unit_alive(&g->units[ev->target]));
     g->last_seq = ev->seq;
 }

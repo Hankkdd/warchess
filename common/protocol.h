@@ -63,6 +63,7 @@ typedef enum {
     CMD_LEAVE,
     CMD_PING,
     CMD_LIST_ROOMS, /* 要等待中的房間列表（大廳用，點一下就能加入，不用打房號） */
+    CMD_PICK_MODE,  /* 房間等待時選勝利條件 */
 } CmdType;
 
 typedef struct {
@@ -75,6 +76,7 @@ typedef struct {
     int x, y;                  /* MOVE / CHARGE 的目的地 */
     int target;                /* SHOOT / MELEE / CHARGE / HEAL / MARK / SKILL */
     int faction;               /* PICK_FACTION */
+    int mode;                  /* PICK_MODE */
 } Cmd;
 
 /* 格式錯誤（類型未知、參數數量不對、不是數字、暱稱不合法）回傳 E_PARSE */
@@ -98,6 +100,7 @@ typedef enum {
     SM_ERR,           /* err message */
     SM_PONG,
     SM_ROOMS,         /* n 然後 n 組 room_id host：等人加入的房間 */
+    SM_MODE,          /* mode：房間的勝利條件 */
 } SrvMsgType;
 
 typedef struct {
@@ -111,6 +114,7 @@ typedef struct {
     int seconds;      /* PLAYER_DISCONNECTED：保留秒數；TIMER：剩餘秒數 */
     int limit;        /* TIMER：限時 */
     int faction;      /* FACTION */
+    int mode;         /* MODE */
     GameState snap;
     Event ev;
     ErrCode err;

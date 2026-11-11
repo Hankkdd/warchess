@@ -26,13 +26,21 @@ static void emit_game_over(Match *m, EventList *out, int winner, OverReason reas
     emit(m, out, ev);
 }
 
-/* 每個動作之後：全滅 → 結束；雙方都動完 → 回合結算；打滿回合 → 比分數 */
+/* 每個動作之後：全滅（或斬首模式下指揮官陣亡）→ 結束；雙方都動完 → 回合結算；打滿回合 → 比擊殺分 */
 static void after_action(Match *m, EventList *out)
 {
     int w0 = seat_wiped_out(&m->g, 0), w1 = seat_wiped_out(&m->g, 1);
     if (w0 || w1) { /* 自爆可能同時炸光雙方：算平手 */
         emit_game_over(m, out, w0 && w1 ? -1 : w0 ? 1 : 0, OVER_WIPEOUT);
         return;
+    }
+    if (m->g.mode == MODE_DECAP) { /* 斬首：指揮官倒下就輸 */
+        int c0 = commander_of(&m->g, 0), c1 = commander_of(&m->g, 1);
+        int d0 = c0 >= 0 && !unit_alive(&m->g.units[c0]), d1 = c1 >= 0 && !unit_alive(&m->g.units[c1]);
+        if (d0 || d1) {
+            emit_game_over(m, out, d0 && d1 ? -1 : d0 ? 1 : 0, OVER_COMMANDER);
+            return;
+        }
     }
 
     if (!game_round_over(&m->g))
@@ -59,36 +67,114 @@ static int roll_dice(Match *m, Dice d)
     return total;
 }
 
-/* 擲命中與傷害：
- *   - 優勢擲兩次取高、劣勢擲兩次取低
- *   - 綠皮怒氣：每次啟動的第一次攻擊沒中，自動重擲一次
- *   - 傷害加成與減免交給共用規則的 final_damage，client 拿到的是最後的數字 */
+/* 命運骰：擲一顆 d6 加上修正（fate_bonus），結果放在 ev.need（1–6）
+ *   - 優勢擲兩次取高、劣勢擲兩次取低（標記、掩體、盾牆）
+ *   - 綠皮怒氣：每次啟動的第一次攻擊擲出大失誤，自動重擲一次
+ *   - 1 大失誤（沒有傷害，接著由 attack_followup 決定出什麼糗）、2–3 普通、4–5 重擊、6 爆擊加擊退
+ *   - 傷害加成與減免交給共用規則，client 拿到的是最後的數字 */
 static Event resolve_attack(Match *m, int attacker, int target, AttackKind kind)
 {
     const GameState *g = &m->g;
     int seat = seat_of_unit(attacker);
     int rage = g->faction[seat] == FAC_GREENSKIN && g->active_unit == attacker && g->shots + g->melees == 0;
     Event ev = {.type = EV_ATTACK, .unit = attacker, .target = target, .kind = kind, .splash = -1};
-    ev.need = attack_need(g, attacker, target, kind);
+    int bonus = fate_bonus(g, attacker, target, kind);
     int mode = attack_mode(g, attacker, target, kind);
-    ev.roll = m->roll(m->roll_ctx, DICE_SIDES);
+    ev.roll = m->roll(m->roll_ctx, FATE_SIDES);
     int eff = ev.roll;
     if (mode != 0) {
-        ev.roll2 = m->roll(m->roll_ctx, DICE_SIDES);
+        ev.roll2 = m->roll(m->roll_ctx, FATE_SIDES);
         eff = mode > 0 ? (ev.roll > ev.roll2 ? ev.roll : ev.roll2) : (ev.roll < ev.roll2 ? ev.roll : ev.roll2);
     }
-    if (rage && eff < ev.need) {
-        ev.reroll = m->roll(m->roll_ctx, DICE_SIDES);
+    if (rage && eff + bonus <= 1) {
+        ev.reroll = m->roll(m->roll_ctx, FATE_SIDES);
         eff = ev.reroll;
     }
-    ev.hit = eff >= ev.need;
+    int fate = eff + bonus;
+    ev.need = fate < 1 ? 1 : fate > FATE_SIDES ? FATE_SIDES : fate;
+    ev.hit = ev.need > 1;
     if (ev.hit) {
         const UnitStats *st = stats_of(&g->units[attacker]);
-        ev.dmg = final_damage(g, attacker, target, kind, roll_dice(m, kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg));
+        int rolled = roll_dice(m, kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg);
+        ev.dmg = final_damage(g, attacker, target, kind, fate_damage(ev.need, rolled));
         if (kind == ATK_MELEE)
             ev.splash = cleave_target(g, attacker, target);
     }
     return ev;
+}
+
+static int cheb(int ax, int ay, int bx, int by)
+{
+    int dx = abs(ax - bx), dy = abs(ay - by);
+    return dx > dy ? dx : dy;
+}
+
+/* 攻擊之後（攻擊事件已經套用）：大失誤就出糗、爆擊就擊退 */
+static void attack_followup(Match *m, EventList *out, const Event *atk)
+{
+    const GameState *g = &m->g;
+    const Unit *a = &g->units[atk->unit];
+    if (!atk->hit) {
+        Event f = {.type = EV_FUMBLE, .unit = atk->unit, .target = atk->unit, .aux = FUMBLE_SLIP,
+                   .amount = KNOCK_DAMAGE, .splash = -1};
+        int kind = m->roll(m->roll_ctx, 3) - 1;
+        int cand[NUM_UNITS], n = 0;
+        if (kind == FUMBLE_ALLY) { /* 旁邊的隊友 */
+            for (int i = 0; i < NUM_UNITS; i++)
+                if (i != atk->unit && unit_alive(&g->units[i]) && g->units[i].owner_seat == a->owner_seat &&
+                    abs(g->units[i].x - a->x) + abs(g->units[i].y - a->y) == 1)
+                    cand[n++] = i;
+            if (n) {
+                const UnitStats *st = stats_of(a);
+                f.aux = FUMBLE_ALLY;
+                f.target = cand[m->roll(m->roll_ctx, n) - 1];
+                f.amount = roll_dice(m, atk->kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg);
+            }
+        } else if (kind == FUMBLE_THROW) { /* 武器飛出去：2 格內隨機一人，敵我不分 */
+            for (int i = 0; i < NUM_UNITS; i++)
+                if (i != atk->unit && unit_alive(&g->units[i]) && cheb(g->units[i].x, g->units[i].y, a->x, a->y) <= 2)
+                    cand[n++] = i;
+            if (n) {
+                f.aux = FUMBLE_THROW;
+                f.target = cand[m->roll(m->roll_ctx, n) - 1];
+                f.amount = KNOCK_DAMAGE;
+            }
+        }
+        emit(m, out, f); /* 找不到可以波及的人就是滑倒 */
+        return;
+    }
+    const Unit *t = &g->units[atk->target];
+    if (atk->need < FATE_SIDES || !unit_alive(t))
+        return;
+    /* 爆擊：往「攻擊者 → 目標」的方向推一格（取差距大的那一軸） */
+    int dx = t->x - a->x, dy = t->y - a->y;
+    int sx = 0, sy = 0;
+    if (abs(dx) >= abs(dy) && dx != 0)
+        sx = dx > 0 ? 1 : -1;
+    else
+        sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    if (sx == 0 && sy == 0)
+        sx = a->owner_seat == 0 ? 1 : -1;
+    int nx = t->x + sx, ny = t->y + sy;
+    Event k = {.type = EV_KNOCK, .unit = atk->target, .x = t->x, .y = t->y, .target = -1, .splash = -1};
+    int other;
+    if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || g->map.tiles[ny][nx] == TILE_MOUNTAIN) {
+        k.aux = KNOCK_WALL;
+        k.amount = KNOCK_DAMAGE;
+    } else if ((other = unit_at(g, nx, ny)) >= 0) {
+        k.aux = KNOCK_UNIT;
+        k.target = other;
+        k.amount = KNOCK_DAMAGE;
+    } else if (g->map.tiles[ny][nx] == TILE_RIVER) {
+        k.aux = KNOCK_DROWN;
+        k.x = nx;
+        k.y = ny;
+    } else {
+        k.aux = KNOCK_MOVED;
+        k.x = nx;
+        k.y = ny;
+    }
+    emit(m, out, k);
 }
 
 static Event resolve_skill(Match *m, int unit, int target)
@@ -204,6 +290,8 @@ ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out)
     }
 
     emit(m, out, ev);
+    if (ev.type == EV_ATTACK || ev.type == EV_CHARGE)
+        attack_followup(m, out, &ev);
     after_action(m, out);
     return OK;
 }

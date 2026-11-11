@@ -29,20 +29,13 @@ static int cheb(int x1, int y1, int x2, int y2)
     return dx > dy ? dx : dy;
 }
 
-/* 離 (x,y) 最近的「目標」距離：還不是我方的據點，或敵人 */
-static int goal_distance(const GameState *g, int seat, int x, int y, int want_objective)
+/* 離 (x,y) 最近的目標距離：斬首模式下 want_boss 時是敵方指揮官，不然是最近的敵人 */
+static int goal_distance(const GameState *g, int seat, int x, int y, int want_boss)
 {
+    int boss = commander_of(g, 1 - seat);
+    if (want_boss && g->mode == MODE_DECAP && boss >= 0 && unit_alive(&g->units[boss]))
+        return distance(x, y, g->units[boss].x, g->units[boss].y);
     int best = 1000;
-    if (want_objective) {
-        for (int i = 0; i < g->map.obj_n; i++)
-            if (objective_owner(g, i) != seat) {
-                int d = distance(x, y, g->map.obj_x[i], g->map.obj_y[i]);
-                if (d < best)
-                    best = d;
-            }
-        if (best < 1000)
-            return best;
-    }
     for (int t = 0; t < NUM_UNITS; t++)
         if (enemy_of(g, seat, t)) {
             int d = distance(x, y, g->units[t].x, g->units[t].y);
@@ -50,26 +43,6 @@ static int goal_distance(const GameState *g, int seat, int x, int y, int want_ob
                 best = d;
         }
     return best;
-}
-
-/* 有沒有可以打的敵人（不管這次啟動還能不能打） */
-static int can_hit_someone(const GameState *g, int seat, int me)
-{
-    for (int t = 0; t < NUM_UNITS; t++)
-        if (validate_melee(g, seat, me, t) == OK || validate_shoot(g, seat, me, t) == OK)
-            return 1;
-    return 0;
-}
-
-/* 反擊用：附近（走 COUNTER_MOVE 格就能踩到旁邊）有還不是我方的據點 */
-static int near_objective_to_take(const GameState *g, int seat, int u)
-{
-    const Unit *me = &g->units[u];
-    for (int i = 0; i < g->map.obj_n; i++)
-        if (objective_owner(g, i) != seat &&
-            distance(me->x, me->y, g->map.obj_x[i], g->map.obj_y[i]) <= COUNTER_MOVE + 1)
-            return 1;
-    return 0;
 }
 
 static int try_skill(const GameState *g, unsigned *seed, int seat, int me, Cmd *out)
@@ -184,11 +157,8 @@ Cmd bot_pick(const GameState *g, unsigned *seed)
     if (g->active_unit == -1) {
         int choices[UNITS_PER_SEAT], n = 0;
         for (int u = seat * UNITS_PER_SEAT; u < (seat + 1) * UNITS_PER_SEAT; u++)
-            if (validate_activate(g, seat, u) == OK &&
-                (!g->counter || can_hit_someone(g, seat, u) || near_objective_to_take(g, seat, u)))
+            if (validate_activate(g, seat, u) == OK)
                 choices[n++] = u;
-        if (g->counter && n == 0)
-            return mk(CMD_PASS, -1); /* 沒有人能反擊出效果：放棄 */
         return mk(CMD_ACTIVATE, n ? choices[rand_r(seed) % n] : seat * UNITS_PER_SEAT);
     }
 
@@ -198,7 +168,14 @@ Cmd bot_pick(const GameState *g, unsigned *seed)
     if (try_skill(g, seed, seat, me, &c))
         return c;
 
-    /* 攻擊：近戰優先，再來射擊；挑血最少的 */
+    /* 攻擊：近戰優先，再來射擊；斬首模式下打得到敵方指揮官就打它，不然挑血最少的 */
+    int boss = g->mode == MODE_DECAP ? commander_of(g, 1 - seat) : -1;
+    if (boss >= 0 && unit_alive(&g->units[boss])) {
+        if (validate_melee(g, seat, me, boss) == OK)
+            return with_target(CMD_MELEE, me, boss);
+        if (validate_shoot(g, seat, me, boss) == OK)
+            return with_target(CMD_SHOOT, me, boss);
+    }
     int best = -1, best_hp = 1000;
     CmdType best_type = CMD_SHOOT;
     for (int t = 0; t < NUM_UNITS; t++) {
@@ -215,8 +192,8 @@ Cmd bot_pick(const GameState *g, unsigned *seed)
     if (best >= 0)
         return with_target(best_type, me, best);
 
-    /* 移動：沒有射程的往敵人靠，其他的一半機會往據點 */
-    int want_obj = g->counter || (stats_of(u)->range > 0 && rand_r(seed) % 2); /* 反擊時去搶據點 */
+    /* 移動：一半機會往敵方指揮官（斬首模式），不然往最近的敵人 */
+    int want_obj = rand_r(seed) % 2;
     int bx = -1, by = -1, bd = goal_distance(g, seat, u->x, u->y, want_obj) * 4;
     for (int y = 0; y < MAP_H; y++)
         for (int x = 0; x < MAP_W; x++)
@@ -241,5 +218,11 @@ int bot_waiting_for_server(const GameState *g)
 {
     if (g->over)
         return 0;
-    return game_round_over(g) || seat_wiped_out(g, 0) || seat_wiped_out(g, 1) || g->round > MAX_ROUNDS;
+    if (g->mode == MODE_DECAP) /* 斬首：指揮官剛倒下，server 接著會送對局結束 */
+        for (int seat = 0; seat < NUM_SEATS; seat++) {
+            int c = commander_of(g, seat);
+            if (c >= 0 && !unit_alive(&g->units[c]))
+                return 1;
+        }
+    return g->followup || game_round_over(g) || seat_wiped_out(g, 0) || seat_wiped_out(g, 1) || g->round > MAX_ROUNDS;
 }

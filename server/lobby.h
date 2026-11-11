@@ -62,6 +62,7 @@ struct Room {
     Reservation reserve[NUM_SEATS];
     int ready[NUM_SEATS];
     Faction faction[NUM_SEATS]; /* 房間等待時選的陣營，預設王國遊騎隊 */
+    GameMode mode;              /* 勝利條件，房間裡任一方都可以改；預設斬首 */
     Match match;
     unsigned dice_seed;
     long long turn_deadline_ms; /* 這次啟動的期限；0 表示不計時 */

@@ -228,17 +228,21 @@ static ActMode mode = MODE_MOVE;
 static int pick_pending = -1; /* 點一次只是選取（看單位卡），再點一次（或按空白鍵）才啟動 */
 static int mode_unit = -1; /* 換人啟動時把模式重設成移動 */
 
-/* 命中機率（百分比），已算進優勢劣勢 */
+/* 大失誤（命運值 1）的機率（百分比），已算進修正、優勢劣勢、綠皮怒氣重擲 */
 static int hit_chance(const GameState *g, int a, int t, AttackKind kind)
 {
-    int need = attack_need(g, a, t, kind);
-    float p = (float)(DICE_SIDES - need + 1) / DICE_SIDES;
+    int b = fate_bonus(g, a, t, kind);
+    float f1 = (float)(1 - b) / FATE_SIDES; /* 擲出 1-b 以下就是大失誤 */
+    f1 = f1 < 0 ? 0 : f1 > 1 ? 1 : f1;
+    float f = f1;
     int m = attack_mode(g, a, t, kind);
     if (m > 0)
-        p = 1 - (1 - p) * (1 - p);
+        f = f * f;
     else if (m < 0)
-        p = p * p;
-    return (int)(p * 100 + 0.5f);
+        f = 1 - (1 - f) * (1 - f);
+    if (g->faction[seat_of_unit(a)] == FAC_GREENSKIN && g->active_unit == a && g->shots + g->melees == 0)
+        f = f * f1; /* 怒氣：大失誤會重擲一次 */
+    return (int)(f * 100 + 0.5f);
 }
 
 /* 這一格在目前模式下能不能點，以及要畫什麼顏色的框；回傳 0 表示不能點 */
@@ -309,6 +313,8 @@ static float pitch_cur = CAM_PITCH, pitch_target = CAM_PITCH; /* ↑／↓ 調�
 #define ZOOM0 1.2f /* 預設比整張地圖剛好放進畫面再放大 20% */
 static float zoom_cur = ZOOM0, zoom_target = ZOOM0; /* 滾輪縮放 */
 static float pan_x = 0, pan_z = 0;                  /* 右鍵拖曳平移（看的中心點離地圖中心多遠） */
+static double shake_t0 = -10;                       /* 畫面震動開始的時間（爆擊、掉河） */
+static float shake_amp = 0;
 static int yaw_for_seat = -1;
 static float disp_x[NUM_UNITS], disp_z[NUM_UNITS]; /* 畫面上的位置，平滑追上實際位置 */
 static int disp_ready = 0;
@@ -390,6 +396,12 @@ static void update_camera(Session *s, float dt)
     pan_z = fminf(MAP_H / 2.0f, fmaxf(-MAP_H / 2.0f, pan_z));
 
     Vector3 center = {MAP_W / 2.0f + pan_x, 0, MAP_H / 2.0f + pan_z};
+    double st = GetTime() - shake_t0;
+    if (st >= 0 && st < 0.35) { /* 震動：中心點快速抖動，越來越小 */
+        float k = shake_amp * (float)(1 - st / 0.35);
+        center.x += k * sinf((float)st * 90);
+        center.z += k * cosf((float)st * 77);
+    }
     cam.position = (Vector3){center.x + sinf(yr) * cosf(pr) * dist, sinf(pr) * dist,
                              center.z + cosf(yr) * cosf(pr) * dist};
     cam.target = center;
@@ -447,55 +459,6 @@ static void draw_terrain(const GameState *g)
         }
 }
 
-static const Color OBJ_NEUTRAL = {235, 235, 235, 255};
-
-/* 滑鼠指到的據點：指到據點那一格，或指到範圍內沒有單位的格子 */
-static int hover_objective(const GameState *g)
-{
-    if (hover_x < 0)
-        return -1;
-    for (int i = 0; i < g->map.obj_n; i++)
-        if (hover_x == g->map.obj_x[i] && hover_y == g->map.obj_y[i])
-            return i;
-    if (unit_at(g, hover_x, hover_y) >= 0)
-        return -1; /* 指到單位時看單位卡就好 */
-    for (int i = 0; i < g->map.obj_n; i++)
-        if (objective_in_zone(g, i, hover_x, hover_y))
-            return i;
-    return -1;
-}
-
-static void draw_objectives3d(const GameState *g)
-{
-    int hov = hover_objective(g);
-    /* 範圍：周圍 1 格的地板染成目前會佔領的那一方的顏色，滑鼠指著時更明顯 */
-    rlDisableDepthMask();
-    for (int i = 0; i < g->map.obj_n; i++) {
-        int owner = objective_owner(g, i);
-        Color c = owner >= 0 ? SEAT_COLOR[owner] : (Color){240, 200, 60, 255}; /* 沒人佔：金色 */
-        float a = i == hov ? 0.55f : owner >= 0 ? 0.3f : 0.22f;
-        for (int y = 0; y < MAP_H; y++)
-            for (int x = 0; x < MAP_W; x++)
-                if (objective_in_zone(g, i, x, y) && g->map.tiles[y][x] != TILE_RIVER) {
-                    float h = tile_top(g, x, y) + 0.012f;
-                    DrawCube((Vector3){x + 0.5f, h, y + 0.5f}, 0.96f, 0.015f, 0.96f, Fade(c, a));
-                    if (i == hov)
-                        DrawCubeWires((Vector3){x + 0.5f, h, y + 0.5f}, 0.96f, 0.015f, 0.96f, c);
-                }
-    }
-    rlEnableDepthMask();
-    for (int i = 0; i < g->map.obj_n; i++) {
-        int x = g->map.obj_x[i], y = g->map.obj_y[i];
-        int owner = objective_owner(g, i);
-        Color flag = owner >= 0 ? SEAT_COLOR[owner] : OBJ_NEUTRAL;
-        Vector3 base = {x + 0.5f, tile_top(g, x, y), y + 0.5f};
-        DrawCylinder(base, 0.4f, 0.42f, 0.04f, 20, owner >= 0 ? ColorBrightness(flag, 0.35f) : (Color){245, 232, 190, 255});
-        DrawCylinderWires(base, 0.4f, 0.42f, 0.04f, 20, owner >= 0 ? flag : (Color){150, 130, 90, 255});
-        Vector3 pole = {base.x + 0.25f, base.y, base.z - 0.25f};
-        DrawCylinder(pole, 0.025f, 0.025f, 0.9f, 6, (Color){70, 70, 70, 255});
-        shaded_box((Vector3){pole.x - 0.17f, pole.y + 0.78f, pole.z}, 0.32f, 0.2f, 0.03f, flag);
-    }
-}
 
 static int is_target_hint(Session *s, int who, Color *col, int *chance); /* 下面定義 */
 static void draw_round_banner(Session *s);
@@ -828,6 +791,14 @@ static Vector3 unit_center(const GameState *g, int i)
     return tile_center(g, g->units[i].x, g->units[i].y);
 }
 
+static void add_float(int unit, const char *t, Color c, double t0); /* 下面定義 */
+
+static void shake(float amp, double delay)
+{
+    shake_t0 = GetTime() + delay;
+    shake_amp = amp;
+}
+
 /* 看 session 的事件流有沒有新東西：每個事件配一個特效和音效 */
 static unsigned fxq_seen = 0;
 static void play_event_fx(Session *s)
@@ -869,6 +840,8 @@ static void play_event_fx(Session *s)
             if (e->hit)
                 recoil_t0[e->target] = GetTime() + later;
             Vector3 t = Vector3Add(unit_center(g, e->target), up);
+            if (e->hit && e->need >= FATE_SIDES)
+                shake(0.15f, later);
             if (e->hit) {
                 burst(t, 14 + e->dmg * 2, (Color){255, 110, 50, 255}, 1.6f, 1.4f, 0.55f, 0.07f, 4, later);
                 burst(t, 6, (Color){255, 230, 120, 255}, 0.8f, 1.8f, 0.4f, 0.05f, 3, later);
@@ -965,6 +938,53 @@ static void play_event_fx(Session *s)
             }
             break;
         }
+        case EV_FUMBLE: {
+            /* 大失誤：跟著前一則攻擊，等擲骰動畫跑完才演 */
+            double t0 = GetTime() + DICE_ROLL_SEC;
+            later = DICE_ROLL_SEC;
+            const char *what = e->aux == FUMBLE_SLIP ? "滑倒！" : e->aux == FUMBLE_ALLY ? "打到隊友！" : "武器脫手！";
+            add_float(e->unit, what, (Color){255, 170, 90, 255}, t0);
+            if (!quiet)
+                sfx_play_later(SFX_MISS, later);
+            Vector3 a = Vector3Add(unit_center(g, e->unit), up);
+            if (e->aux == FUMBLE_SLIP) {
+                burst(unit_center(g, e->unit), 10, (Color){200, 185, 150, 255}, 0.9f, 0.6f, 0.5f, 0.06f, 3, later);
+            } else if (e->target >= 0) {
+                Vector3 v = Vector3Add(unit_center(g, e->target), up);
+                if (e->aux == FUMBLE_THROW) /* 武器飛過去的弧線 */
+                    beam(a, v, (Color){200, 200, 210, 255}, 0.5f, later);
+                burst(v, 14, (Color){255, 120, 60, 255}, 1.2f, 1.2f, 0.5f, 0.07f, 4, later + 0.15);
+                char dm[16];
+                snprintf(dm, sizeof(dm), "-%d", e->amount);
+                add_float(e->target, dm, (Color){255, 80, 70, 255}, t0 + 0.2);
+                if (!quiet)
+                    sfx_play_later(SFX_HIT, later + 0.15);
+            }
+            break;
+        }
+        case EV_KNOCK: {
+            later = DICE_ROLL_SEC;
+            double t0 = GetTime() + later;
+            Vector3 v = Vector3Add(unit_center(g, e->unit), up);
+            shake(e->aux == KNOCK_DROWN ? 0.22f : 0.12f, later);
+            if (e->aux == KNOCK_DROWN) {
+                add_float(e->unit, "掉進河裡！", (Color){120, 190, 255, 255}, t0 + 0.1);
+                burst(tile_center(g, e->x, e->y), 30, (Color){120, 180, 255, 255}, 1.2f, 2.2f, 0.8f, 0.08f, 5, later);
+                ring(tile_center(g, e->x, e->y), 0.1f, 1.0f, (Color){160, 210, 255, 255}, 0.6f, later);
+            } else if (e->aux == KNOCK_UNIT) {
+                add_float(e->unit, "撞人！", (Color){255, 220, 60, 255}, t0 + 0.1);
+                burst(v, 18, (Color){255, 220, 120, 255}, 1.4f, 1.4f, 0.5f, 0.07f, 4, later);
+            } else if (e->aux == KNOCK_WALL) {
+                add_float(e->unit, "撞牆！", (Color){255, 220, 60, 255}, t0 + 0.1);
+                burst(v, 14, (Color){180, 170, 160, 255}, 1.2f, 1.0f, 0.5f, 0.07f, 4, later);
+            } else {
+                add_float(e->unit, "擊飛！", (Color){255, 220, 60, 255}, t0 + 0.1);
+                burst(tile_center(g, ox, oy), 12, (Color){220, 205, 170, 255}, 1.0f, 0.8f, 0.5f, 0.06f, 3, later);
+            }
+            if (!quiet)
+                sfx_play_later(e->aux == KNOCK_DROWN ? SFX_BOOM : SFX_HIT, later + 0.05);
+            break;
+        }
         case EV_ROUND:
             if (!quiet)
                 sfx_play(SFX_ROUND);
@@ -1057,100 +1077,13 @@ static void draw_fx3d(Session *s)
 /* 畫完 3D 之後，在螢幕上補 2D 的編號、血條、命中率 */
 static const char *seat_name(const Session *s, int seat); /* 下面定義 */
 
-/* 每個據點頭上的小牌子：雙方控制值，例如「2 : 1」 */
-static void draw_objective_badges(const GameState *g)
-{
-    for (int i = 0; i < g->map.obj_n; i++) {
-        int x = g->map.obj_x[i], y = g->map.obj_y[i];
-        int c[NUM_SEATS];
-        objective_control(g, i, c);
-        Vector2 p = GetWorldToScreenEx((Vector3){x + 0.5f, tile_top(g, x, y) + 1.15f, y + 0.5f}, cam, VIEW_W, VIEW_H);
-        p.x += BOARD_X;
-        p.y += BOARD_Y;
-        char a[8], b[8];
-        snprintf(a, sizeof(a), "%d", c[0]);
-        snprintf(b, sizeof(b), "%d", c[1]);
-        float wa = text_w(a, 17), wb = text_w(b, 17), wc = text_w(":", 17);
-        float w = wa + wb + wc + 14;
-        int owner = c[0] > c[1] ? 0 : c[1] > c[0] ? 1 : -1;
-        Color edge = owner >= 0 ? SEAT_COLOR[owner] : (Color){160, 160, 160, 255};
-        Rectangle r = {p.x - w / 2 - 6, p.y - 12, w + 12, 22};
-        DrawRectangleRounded(r, 0.45f, 6, Fade(BLACK, 0.7f));
-        DrawRectangleRoundedLinesEx(r, 0.45f, 6, 1.5f, edge);
-        float tx = r.x + 9;
-        text(a, tx, p.y - 11, 17, ColorBrightness(SEAT_COLOR[0], 0.45f));
-        text(":", tx + wa + 5, p.y - 11, 17, DIM);
-        text(b, tx + wa + wc + 10, p.y - 11, 17, ColorBrightness(SEAT_COLOR[1], 0.45f));
-    }
-}
-
-/* 滑鼠指著據點時，在滑鼠旁邊顯示誰在搶、誰會佔領 */
-static void draw_objective_tip(Session *s)
-{
-    const GameState *g = &s->g;
-    int i = hover_objective(g);
-    if (i < 0)
-        return;
-    int c[NUM_SEATS];
-    objective_control(g, i, c);
-    int owner = objective_owner(g, i);
-    char lines[2][160];
-    for (int seat = 0; seat < NUM_SEATS; seat++) {
-        int n = snprintf(lines[seat], sizeof(lines[seat]), "%s %d", seat_name(s, seat), c[seat]);
-        int first = 1;
-        for (int u = seat * UNITS_PER_SEAT; u < (seat + 1) * UNITS_PER_SEAT && n < 140; u++) {
-            const Unit *un = &g->units[u];
-            if (!unit_alive(un) || !objective_in_zone(g, i, un->x, un->y))
-                continue;
-            n += snprintf(lines[seat] + n, sizeof(lines[seat]) - n, "%s%s%d+%d", first ? "（" : "、", unit_glyph(un->type), u,
-                          stats_of(un)->ctrl);
-            first = 0;
-        }
-        if (!first)
-            snprintf(lines[seat] + n, sizeof(lines[seat]) - n, "）");
-    }
-    char verdict[96];
-    if (owner >= 0)
-        snprintf(verdict, sizeof(verdict), "照現在的站位：%s佔領，回合結束 +1 分", owner == s->seat ? "你" : "對手");
-    else if (c[0] == 0)
-        snprintf(verdict, sizeof(verdict), "照現在的站位：沒人佔領");
-    else
-        snprintf(verdict, sizeof(verdict), "照現在的站位：控制值相同，沒人佔領");
-    const char *rule = "回合結束時，據點和周圍 1 格內控制值總和高的一方得 1 分";
-
-    float w = text_w(rule, 15);
-    for (int k = 0; k < 2; k++)
-        if (text_w(lines[k], 17) > w)
-            w = text_w(lines[k], 17);
-    if (text_w(verdict, 17) > w)
-        w = text_w(verdict, 17);
-    w += 24;
-    float h = 128;
-    Vector2 m = GetMousePosition();
-    float x = m.x + 18, y = m.y + 18;
-    if (x + w > BOARD_X + VIEW_W)
-        x = m.x - w - 12;
-    if (y + h > BOARD_Y + VIEW_H)
-        y = m.y - h - 12;
-    Color edge = owner >= 0 ? SEAT_COLOR[owner] : (Color){170, 170, 170, 255};
-    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.08f, 6, Fade((Color){14, 16, 22, 255}, 0.94f));
-    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.08f, 6, 2, edge);
-    text("據點", x + 12, y + 8, 20, (Color){255, 220, 80, 255});
-    for (int seat = 0; seat < NUM_SEATS; seat++) {
-        DrawRectangle((int)x + 12, (int)(y + 40 + seat * 24), 10, 18, SEAT_COLOR[seat]);
-        text(lines[seat], x + 28, y + 38 + seat * 24, 17, TEXT);
-    }
-    text(verdict, x + 12, y + 88, 17, owner >= 0 ? ColorBrightness(edge, 0.4f) : TEXT);
-    text(rule, x + 12, y + 108, 15, DIM);
-}
-
 static int panel_hover = -1; /* 滑鼠指到右側列表的哪一名 */
 
 /* 滑鼠指著空的地形格：顯示地形名稱與效果（指著單位或據點時讓給它們的提示） */
 static void draw_terrain_tip(Session *s)
 {
     const GameState *g = &s->g;
-    if (hover_x < 0 || unit_at(g, hover_x, hover_y) >= 0 || hover_objective(g) >= 0)
+    if (hover_x < 0 || unit_at(g, hover_x, hover_y) >= 0)
         return;
     const char *name, *l1, *l2;
     Color col;
@@ -1201,7 +1134,6 @@ static void draw_terrain_tip(Session *s)
 static void draw_overlay2d(Session *s)
 {
     GameState *g = &s->g;
-    draw_objective_badges(g);
     int hov = panel_hover >= 0 ? panel_hover : hover_x >= 0 ? unit_at(g, hover_x, hover_y) : -1;
     Vector2 hov_p = {-1000, -1000};
     for (int i = 0; i < NUM_UNITS; i++) {
@@ -1216,6 +1148,14 @@ static void draw_overlay2d(Session *s)
         char label[16];
         snprintf(label, sizeof(label), "%s%d", unit_glyph(u->type), i);
         float w = text_w(label, 16);
+        if (is_commander(u->type)) { /* 指揮官：名牌上方畫一頂金色皇冠 */
+            float cy = p.y - 34, cx = p.x;
+            Color gold = {255, 205, 60, 255};
+            DrawRectangle((int)(cx - 11), (int)(cy + 4), 22, 6, gold);
+            DrawTriangle((Vector2){cx - 11, cy + 4}, (Vector2){cx - 5, cy + 4}, (Vector2){cx - 11, cy - 6}, gold);
+            DrawTriangle((Vector2){cx - 4, cy + 4}, (Vector2){cx + 4, cy + 4}, (Vector2){cx, cy - 8}, gold);
+            DrawTriangle((Vector2){cx + 5, cy + 4}, (Vector2){cx + 11, cy + 4}, (Vector2){cx + 11, cy - 6}, gold);
+        }
         if (i != hov) { /* 滑鼠指著的那名最後才畫，顯示完整名稱 */
             DrawRectangleRounded((Rectangle){p.x - w / 2 - 4, p.y - 20, w + 8, 18}, 0.4f, 4, Fade(BLACK, 0.55f));
             text(label, p.x - w / 2, p.y - 19, 16, u->owner_seat == s->seat ? WHITE : (Color){255, 200, 200, 255});
@@ -1238,7 +1178,7 @@ static void draw_overlay2d(Session *s)
         int chance;
         if (is_target_hint(s, i, &hc, &chance) && chance >= 0) {
             char pct[16];
-            snprintf(pct, sizeof(pct), "%d%%", chance);
+            snprintf(pct, sizeof(pct), "失誤%d%%", chance);
             float pw = text_w(pct, 18);
             DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 20}, 0.4f, 4, Fade(BLACK, 0.6f));
             text(pct, p.x - pw / 2, p.y + 9, 18, hc);
@@ -1306,12 +1246,11 @@ static void check_new_dice(Session *s)
         dice.dmg = s->fx_dmg;
         dice.mode = s->fx_mode;
         char t[16];
-        if (dice.hit)
-            snprintf(t, sizeof(t), "-%d", dice.dmg);
-        else
-            snprintf(t, sizeof(t), "MISS");
-        add_float(dice.to, t, dice.hit ? (Color){255, 80, 70, 255} : (Color){220, 220, 220, 255},
-                  now + DICE_ROLL_SEC);
+        if (dice.hit) { /* 大失誤的浮字由 EV_FUMBLE 的特效負責 */
+            snprintf(t, sizeof(t), dice.need >= FATE_SIDES ? "-%d!!" : "-%d", dice.dmg);
+            add_float(dice.to, t, dice.need >= FATE_SIDES ? (Color){255, 220, 60, 255} : (Color){255, 80, 70, 255},
+                      now + DICE_ROLL_SEC);
+        }
     }
     if (s->heal_serial != heal_seen) {
         heal_seen = s->heal_serial;
@@ -1321,16 +1260,17 @@ static void check_new_dice(Session *s)
     }
 }
 
-/* 一顆 d20：六角形加上數字；dim 表示這顆沒被採用 */
+/* 一顆 d6：圓角方塊加上點數；dim 表示這顆沒被採用 */
 static void draw_die(Vector2 c, int value, Color edge, int dim)
 {
     Color face = dim ? (Color){60, 60, 66, 255} : (Color){245, 240, 225, 255};
-    DrawPoly(c, 6, 30, 0, face);
-    DrawPolyLinesEx(c, 6, 30, 0, 3, dim ? (Color){100, 100, 110, 255} : edge);
+    Rectangle r = {c.x - 26, c.y - 26, 52, 52};
+    DrawRectangleRounded(r, 0.25f, 6, face);
+    DrawRectangleRoundedLinesEx(r, 0.25f, 6, 3, dim ? (Color){100, 100, 110, 255} : edge);
     char n[8];
     snprintf(n, sizeof(n), "%d", value);
-    float w = text_w(n, 28);
-    text(n, c.x - w / 2, c.y - 15, 28, dim ? (Color){130, 130, 140, 255} : (Color){30, 30, 36, 255});
+    float w = text_w(n, 30);
+    text(n, c.x - w / 2, c.y - 16, 30, dim ? (Color){130, 130, 140, 255} : (Color){30, 30, 36, 255});
     if (dim) /* 沒採用的打叉 */
         DrawLineEx((Vector2){c.x - 22, c.y - 22}, (Vector2){c.x + 22, c.y + 22}, 3, (Color){200, 80, 80, 255});
 }
@@ -1359,32 +1299,45 @@ static void draw_dice_panel(Session *s)
 
     /* 滾動中：每 0.05 秒換一個亂數；停下來後顯示真正的點數 */
     int spin = (int)(GetTime() * 20);
-    int r1 = rolling ? 1 + (spin * 7 + 3) % 20 : dice.roll;
-    int r2 = rolling ? 1 + (spin * 13 + 11) % 20 : dice.roll2;
+    int r1 = rolling ? 1 + (spin * 7 + 3) % FATE_SIDES : dice.roll;
+    int r2 = rolling ? 1 + (spin * 13 + 11) % FATE_SIDES : dice.roll2;
     int two = dice.roll2 > 0;
     int used = !two ? 1 : dice.mode > 0 ? (dice.roll >= dice.roll2 ? 1 : 2) : (dice.roll <= dice.roll2 ? 1 : 2);
-    Color edge = rolling ? (Color){200, 200, 210, 255} : dice.hit ? (Color){255, 200, 60, 255} : (Color){150, 150, 160, 255};
+    /* 結果的顏色：大失誤灰紅、普通白、重擊橘、爆擊金 */
+    Color fc = dice.need <= 1 ? (Color){230, 110, 100, 255}
+               : dice.need >= FATE_SIDES ? (Color){255, 215, 60, 255}
+               : dice.need >= 4 ? (Color){255, 150, 60, 255}
+                                : (Color){235, 235, 235, 255};
+    Color edge = rolling ? (Color){200, 200, 210, 255} : fc;
 
     float dy = y + 72;
     draw_die((Vector2){x + 52, dy}, r1, edge, !rolling && two && used != 1);
     if (two)
         draw_die((Vector2){x + 122, dy}, r2, edge, !rolling && used != 2);
     float tx = x + (two ? 168 : 98);
-    char need[32];
-    snprintf(need, sizeof(need), "需要 ≥ %d", dice.need);
+    char need[48];
+    int die = dice.roll; /* 實際採用的那顆（綠皮重擲時是重擲那顆，這裡只是顯示修正） */
+    if (two)
+        die = used == 1 ? dice.roll : dice.roll2;
+    int bonus = dice.need - die;
+    if (!rolling && bonus != 0)
+        snprintf(need, sizeof(need), "命運骰（修正 %+d）", bonus);
+    else
+        snprintf(need, sizeof(need), "命運骰");
     text(need, tx, dy - 30, 20, Fade(DIM, alpha));
     if (two)
         text(dice.mode > 0 ? "優勢：取高" : "劣勢：取低", tx, dy - 6, 17,
              Fade(dice.mode > 0 ? (Color){120, 220, 140, 255} : (Color){240, 150, 90, 255}, alpha));
 
     if (!rolling) {
-        char res[32];
-        if (dice.hit)
-            snprintf(res, sizeof(res), "命中！ 傷害 %d", dice.dmg);
+        char res[48];
+        if (dice.need <= 1)
+            snprintf(res, sizeof(res), "大失誤！");
+        else if (dice.need >= FATE_SIDES)
+            snprintf(res, sizeof(res), "爆擊！ %d 傷害，擊飛", dice.dmg);
         else
-            snprintf(res, sizeof(res), "沒中");
-        text(res, tx, dy + 18, 28,
-             Fade(dice.hit ? (Color){255, 210, 70, 255} : (Color){170, 170, 180, 255}, alpha));
+            snprintf(res, sizeof(res), "%s  %d 傷害", fate_name(dice.need), dice.dmg);
+        text(res, tx, dy + 18, 28, Fade(fc, alpha));
     }
 }
 
@@ -1430,7 +1383,6 @@ static void draw_board(Session *s, int flash)
     rlDisableBackfaceCulling();
 
     draw_terrain(g);
-    draw_objectives3d(g);
     for (int i = 0; i < NUM_UNITS; i++)
         if (unit_alive(&g->units[i]))
             draw_unit3d(s, i, flash && i == s->last_shot_target);
@@ -1451,20 +1403,8 @@ static void draw_board(Session *s, int flash)
     draw_floats(s);
     draw_dice_panel(s);
     draw_round_banner(s);
-    draw_objective_tip(s);
     draw_terrain_tip(s);
     text("WASD 平移  右鍵拖曳旋轉  滾輪縮放  R 重設", BOARD_X + 8, BOARD_Y + VIEW_H - 24, 16, DIM);
-}
-
-/* 照現在的站位，這回合結束時各方會佔幾個據點 */
-static void objective_counts(const GameState *g, int held[NUM_SEATS])
-{
-    held[0] = held[1] = 0;
-    for (int i = 0; i < g->map.obj_n; i++) {
-        int o = objective_owner(g, i);
-        if (o >= 0)
-            held[o]++;
-    }
 }
 
 static const char *seat_name(const Session *s, int seat)
@@ -1486,8 +1426,6 @@ static void draw_top_bar(Session *s)
     snprintf(buf, sizeof(buf), "第 %d / %d 回合", g->round > MAX_ROUNDS ? MAX_ROUNDS : g->round, MAX_ROUNDS);
     text(buf, BOARD_X, 18, 24, TEXT);
 
-    int held[NUM_SEATS];
-    objective_counts(g, held);
     float cx = BOARD_X + VIEW_W / 2.0f, bw = 150, bh = 52, by = 6;
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         float bx = seat == 0 ? cx - bw - 18 : cx + 18;
@@ -1502,7 +1440,17 @@ static void draw_top_bar(Session *s)
         if (s->phase == PH_OVER)
             snprintf(sub, sizeof(sub), "%s", nm);
         else
-            snprintf(sub, sizeof(sub), "%s · 本回合 +%d", nm, held[seat]); /* 照現在的站位會佔幾個據點 */
+        {
+            /* 斬首模式顯示指揮官的血量；殲滅模式顯示剩幾人 */
+            int c = commander_of(g, seat), alive = 0;
+            for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+                alive += unit_alive(&g->units[i]);
+            if (g->mode == MODE_DECAP && c >= 0)
+                snprintf(sub, sizeof(sub), "%s · 指揮官 %d/%d", nm, unit_alive(&g->units[c]) ? g->units[c].hp : 0,
+                         UNIT_STATS[g->units[c].type].max_hp);
+            else
+                snprintf(sub, sizeof(sub), "%s · 剩 %d 人", nm, alive);
+        }
         /* 藍方分數靠右、紅方靠左，兩個大數字面對面 */
         if (seat == 0) {
             text(sc, bx + bw - sw - 12, by + 4, 40, WHITE);
@@ -1552,12 +1500,14 @@ static void draw_round_banner(Session *s)
     text(head, x + w / 2 - text_w(head, 26) / 2, y + 12, 26, Fade((Color){255, 220, 80, 255}, alpha));
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         char line[64];
-        snprintf(line, sizeof(line), "%s  +%d  →  %d", seat_name(s, seat), s->round_gain[seat], total_score(&s->g, seat));
+        snprintf(line, sizeof(line), "%s  擊殺分 %d", seat_name(s, seat), total_score(&s->g, seat));
         float lx = seat == 0 ? x + 30 : x + w / 2 + 20;
         DrawRectangle((int)lx, (int)(y + 66), 14, 34, Fade(SEAT_COLOR[seat], alpha));
         text(line, lx + 24, y + 68, 26, Fade(TEXT, alpha));
     }
-    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束" : "每個據點 1 分；擊倒敵人得到它的擊殺分（單位卡上看得到）";
+    const char *hint = s->g.round > MAX_ROUNDS ? "對局結束"
+                       : s->g.mode == MODE_DECAP ? "斬首：殺掉對方指揮官（頭上有皇冠）就贏；6 回合後比擊殺分"
+                                                 : "殲滅：把對方全滅就贏；6 回合後比擊殺分";
     text(hint, x + w / 2 - text_w(hint, 15) / 2, y + h - 26, 15, Fade(DIM, alpha));
 }
 
@@ -1636,7 +1586,7 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
     /* 名稱、精英／雜兵 */
     snprintf(buf, sizeof(buf), "%s%d  %s", unit_glyph(u->type), i, st->label);
     text(buf, x + 2, y - 2, 22, TEXT);
-    const char *rank = st->ctrl >= 2 ? "精英" : st->ctrl == 1 ? "雜兵" : "消耗品";
+    const char *rank = is_commander(u->type) ? "指揮官" : st->ctrl >= 2 ? "精英" : st->ctrl == 1 ? "雜兵" : "消耗品";
     chip(rank, x + w - text_w(rank, 14) - 12, y + 2, 14, Fade(side, 0.45f), TEXT);
     y += 30;
 
@@ -1882,16 +1832,29 @@ static void room_ui(Session *s)
     const char *who = s->opponent[0] ? s->opponent : "等待對手加入…";
     text(who, cx - text_w(who, 22) / 2, BOARD_Y + 70, 22, DIM);
 
+    /* 選模式：兩個按鈕，任一方都可以改 */
+    static const char *mode_desc[MODE_COUNT] = {"殺掉對方指揮官就贏", "把對方全滅才贏"};
+    for (int md = 0; md < MODE_COUNT; md++) {
+        Rectangle r = {cx - 230 + md * 236.0f, BOARD_Y + 102, 224, 48};
+        if (s->mode == (GameMode)md)
+            DrawRectangleRounded((Rectangle){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 0.3f, 6,
+                                 (Color){255, 220, 80, 255});
+        if (button("", r, !s->ready_sent))
+            session_pick_mode(s, (GameMode)md);
+        text(mode_label((GameMode)md), r.x + 14, r.y + 4, 21, TEXT);
+        text(mode_desc[md], r.x + 14, r.y + 28, 14, (Color){200, 210, 230, 255});
+    }
+
     /* 選陣營：四個按鈕，選中的有金框；按準備之前都可以換 */
     static const char *desc[FACTION_COUNT] = {
         "4 人・精英：聖甲減傷、每人一個技能",
         "5 人・精英：連擊（射擊或近戰兩次）",
-        "8 人・人海：第一擊沒中重擲、衝鋒加傷",
+        "8 人・人海：第一擊大失誤重擲、衝鋒加傷",
         "6 人・消耗：感染（受傷 +2）、腐皮減傷",
     };
-    text("選擇陣營", cx - text_w("選擇陣營", 20) / 2, BOARD_Y + 108, 20, TEXT);
+    text("選擇陣營", cx - text_w("選擇陣營", 20) / 2, BOARD_Y + 160, 20, TEXT);
     for (int f = 0; f < FACTION_COUNT; f++) {
-        Rectangle r = {cx - 230, BOARD_Y + 140 + f * 62.0f, 460, 54};
+        Rectangle r = {cx - 230, BOARD_Y + 188 + f * 58.0f, 460, 52};
         int mine = s->seat >= 0 && s->faction[s->seat] == (Faction)f;
         if (mine)
             DrawRectangleRounded((Rectangle){r.x - 3, r.y - 3, r.width + 6, r.height + 6}, 0.3f, 6,
@@ -1904,11 +1867,11 @@ static void room_ui(Session *s)
     if (s->opponent[0]) {
         int opp = s->seat == 0 ? 1 : 0;
         snprintf(buf, sizeof(buf), "對手的陣營：%s", FACTIONS[s->faction[opp]].label);
-        text(buf, cx - text_w(buf, 18) / 2, BOARD_Y + 396, 18, DIM);
+        text(buf, cx - text_w(buf, 18) / 2, BOARD_Y + 424, 18, DIM);
     }
-    if (button(s->ready_sent ? "已準備" : "準備", (Rectangle){cx - 110, BOARD_Y + 428, 220, 48}, !s->ready_sent))
+    if (button(s->ready_sent ? "已準備" : "準備", (Rectangle){cx - 110, BOARD_Y + 452, 220, 46}, !s->ready_sent))
         session_ready(s);
-    if (button("離開", (Rectangle){cx - 110, BOARD_Y + 484, 220, 40}, 1))
+    if (button("離開", (Rectangle){cx - 110, BOARD_Y + 506, 220, 38}, 1))
         session_leave(s);
 }
 

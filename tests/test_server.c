@@ -57,7 +57,7 @@ typedef struct {
 } TC;
 
 static int skip_pong = 1;    /* 等待時會一直送 PING，收到的 PONG 預設略過 */
-static int skip_faction = 1; /* 進房時會收到雙方陣營的 FACTION，預設略過（專門的測試會打開） */
+static int skip_faction = 1; /* 進房時會收到雙方陣營的 FACTION 和模式 MODE，預設略過（專門的測試會打開） */
 
 static int tc_open(TC *t)
 {
@@ -109,7 +109,7 @@ static int tc_recv(TC *t, char *line, int timeout_ms)
         int r = linebuf_pop(&t->lb, line, PROTO_MAX_LINE);
         if (r == 1 && skip_pong && strcmp(line, "PONG") == 0)
             continue;
-        if (r == 1 && skip_faction && strncmp(line, "FACTION ", 8) == 0)
+        if (r == 1 && skip_faction && (strncmp(line, "FACTION ", 8) == 0 || strncmp(line, "MODE ", 5) == 0))
             continue;
         if (r == 1)
             return 1;
@@ -396,18 +396,23 @@ static void test_pick_faction(void)
     sscanf(line, "ROOM_JOINED %d", &room);
     CHECK(tc_expect(&a, "FACTION 0 KINGDOM", NULL));
     CHECK(tc_expect(&a, "FACTION 1 KINGDOM", NULL));
+    CHECK(tc_expect(&a, "MODE DECAP", NULL));
     tc_send(&b, "JOIN_ROOM %d", room);
     CHECK(tc_expect(&b, "ROOM_JOINED ", NULL));
     CHECK(tc_expect(&b, "PLAYER_JOINED Kim", NULL));
     CHECK(tc_expect(&a, "PLAYER_JOINED Lee", NULL));
     CHECK(tc_expect(&b, "FACTION 0 KINGDOM", NULL));
     CHECK(tc_expect(&b, "FACTION 1 KINGDOM", NULL));
+    CHECK(tc_expect(&b, "MODE DECAP", NULL));
     tc_send(&b, "PICK_FACTION GREENSKIN");
     CHECK(tc_expect(&a, "FACTION 1 GREENSKIN", NULL));
     CHECK(tc_expect(&b, "FACTION 1 GREENSKIN", NULL));
     tc_send(&a, "PICK_FACTION PLAGUE");
     CHECK(tc_expect(&a, "FACTION 0 PLAGUE", NULL));
     CHECK(tc_expect(&b, "FACTION 0 PLAGUE", NULL));
+    tc_send(&b, "PICK_MODE WIPE"); /* 任一方都可以改模式 */
+    CHECK(tc_expect(&a, "MODE WIPE", NULL));
+    CHECK(tc_expect(&b, "MODE WIPE", NULL));
     tc_send(&a, "READY");
     tc_send(&b, "READY");
     CHECK(tc_expect(&a, "SNAPSHOT ", line));

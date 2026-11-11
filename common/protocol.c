@@ -152,6 +152,7 @@ static const char *CMD_NAMES[] = {
     [CMD_LEAVE] = "LEAVE",
     [CMD_PING] = "PING",
     [CMD_LIST_ROOMS] = "LIST_ROOMS",
+    [CMD_PICK_MODE] = "PICK_MODE",
 };
 #define NUM_CMDS ((int)(sizeof(CMD_NAMES) / sizeof(CMD_NAMES[0])))
 
@@ -206,6 +207,9 @@ ErrCode parse_cmd(const char *line, Cmd *c)
     case CMD_PICK_FACTION:
         ok = a.argc == 2 && (c->faction = faction_from_name(a.argv[1])) >= 0;
         break;
+    case CMD_PICK_MODE:
+        ok = a.argc == 2 && (c->mode = mode_from_name(a.argv[1])) >= 0;
+        break;
     default: /* 沒有參數的指令 */
         ok = a.argc == 1;
         break;
@@ -231,6 +235,7 @@ int fmt_cmd(char *buf, size_t sz, const Cmd *c)
     case CMD_SKILL:          return put(buf, sz, "%s %d %d\n", n, c->unit, c->target);
     case CMD_CHARGE:         return put(buf, sz, "%s %d %d %d %d\n", n, c->unit, c->target, c->x, c->y);
     case CMD_PICK_FACTION:   return put(buf, sz, "%s %s\n", n, FACTIONS[c->faction].name);
+    case CMD_PICK_MODE:      return put(buf, sz, "%s %s\n", n, mode_name((GameMode)c->mode));
     default:                 return put(buf, sz, "%s\n", n);
     }
 }
@@ -258,6 +263,9 @@ int fmt_event(char *buf, size_t sz, const Event *e)
     case EV_END_ACT:  return put(buf, sz, "EV_END_ACT %u %d\n", s, e->unit);
     case EV_PASS:     return put(buf, sz, "EV_PASS %u\n", s);
     case EV_TIMEOUT:  return put(buf, sz, "EV_TIMEOUT %u %d\n", s, e->unit);
+    case EV_FUMBLE:   return put(buf, sz, "EV_FUMBLE %u %d %d %d %d\n", s, e->unit, e->aux, e->target, e->amount);
+    case EV_KNOCK:
+        return put(buf, sz, "EV_KNOCK %u %d %d %d %d %d %d\n", s, e->unit, e->x, e->y, e->aux, e->target, e->amount);
     case EV_ROUND:
         return put(buf, sz, "EV_ROUND %u %d %d %d\n", s, e->round, e->score0, e->score1);
     case EV_GAME_OVER:
@@ -268,17 +276,18 @@ int fmt_event(char *buf, size_t sz, const Event *e)
 }
 
 /* SNAPSHOT <seq> <map> <round> <turn> <active> <ap> <counter> <moved> <aimed> <shots> <melees>
- *          <faction0> <faction1> <score0> <score1> <unit> ...
+ *          <faction0> <faction1> <mode> <score0> <score1> <unit> ...
  * unit = id,type,x,y,hp,done,marked,infected,countered,buff_need,buff_dmg,move_bonus,skill_used
  * 只列出有的隊員（空位不列）；所屬席位由 id 決定 */
-#define SNAP_HEAD 16
+#define SNAP_HEAD 17
 #define UNIT_FIELDS 13
 
 int fmt_snapshot(char *buf, size_t sz, const GameState *g)
 {
-    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %d %d", g->last_seq, g->map.id,
+    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %s %d %d", g->last_seq, g->map.id,
                 g->round, g->turn_seat, g->active_unit, g->ap, g->counter, g->moved, g->aimed, g->shots, g->melees,
-                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, g->score[0], g->score[1]);
+                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, mode_name(g->mode), g->score[0],
+                g->score[1]);
     if (n < 0)
         return -1;
     for (int i = 0; i < NUM_UNITS; i++) {
@@ -312,6 +321,7 @@ int fmt_srv(char *buf, size_t sz, const SrvMsg *m)
     case SM_PLAYER_BACK:   return put(buf, sz, "PLAYER_BACK %s\n", m->name);
     case SM_TIMER:         return put(buf, sz, "TIMER %d %d\n", m->limit, m->seconds);
     case SM_FACTION:       return put(buf, sz, "FACTION %d %s\n", m->seat, FACTIONS[m->faction].name);
+    case SM_MODE:          return put(buf, sz, "MODE %s\n", mode_name((GameMode)m->mode));
     case SM_SNAPSHOT:      return fmt_snapshot(buf, sz, &m->snap);
     case SM_EVENT:         return fmt_event(buf, sz, &m->ev);
     case SM_ERR:           return fmt_err(buf, sz, m->err, m->message);
@@ -377,8 +387,10 @@ static int parse_snapshot(const Args *a, GameState *g)
         if (!to_int(a->argv[1 + i], head[i]))
             return 0;
     int f0 = faction_from_name(a->argv[12]), f1 = faction_from_name(a->argv[13]);
-    if (f0 < 0 || f1 < 0 || !to_int(a->argv[14], &g->score[0]) || !to_int(a->argv[15], &g->score[1]))
+    int md = mode_from_name(a->argv[14]);
+    if (f0 < 0 || f1 < 0 || md < 0 || !to_int(a->argv[15], &g->score[0]) || !to_int(a->argv[16], &g->score[1]))
         return 0;
+    g->mode = (GameMode)md;
     g->faction[0] = (Faction)f0;
     g->faction[1] = (Faction)f1;
     g->last_seq = (uint32_t)seq;
@@ -461,6 +473,14 @@ static int parse_event(const Args *a, Event *e)
         e->type = EV_PASS;
         return a->argc == 2;
     }
+    if (strcmp(t, "EV_FUMBLE") == 0) {
+        e->type = EV_FUMBLE;
+        return ints(a, 2, 4, (int *[]){&e->unit, &e->aux, &e->target, &e->amount});
+    }
+    if (strcmp(t, "EV_KNOCK") == 0) {
+        e->type = EV_KNOCK;
+        return ints(a, 2, 6, (int *[]){&e->unit, &e->x, &e->y, &e->aux, &e->target, &e->amount});
+    }
     if (strcmp(t, "EV_TIMEOUT") == 0) {
         e->type = EV_TIMEOUT;
         return ints(a, 2, 1, (int *[]){&e->unit});
@@ -473,7 +493,7 @@ static int parse_event(const Args *a, Event *e)
         e->type = EV_GAME_OVER;
         if (a->argc != 4 || !to_int(a->argv[2], &e->winner_seat))
             return 0;
-        for (int r = OVER_WIPEOUT; r <= OVER_DISCONNECT; r++)
+        for (int r = OVER_WIPEOUT; r <= OVER_COMMANDER; r++)
             if (strcmp(a->argv[3], over_reason_name((OverReason)r)) == 0) {
                 e->reason = (OverReason)r;
                 return 1;
@@ -525,6 +545,9 @@ ErrCode parse_srv(const char *line, SrvMsg *m)
     } else if (strcmp(t, "TIMER") == 0) {
         m->type = SM_TIMER;
         ok = ints(&a, 1, 2, (int *[]){&m->limit, &m->seconds});
+    } else if (strcmp(t, "MODE") == 0) {
+        m->type = SM_MODE;
+        ok = a.argc == 2 && (m->mode = mode_from_name(a.argv[1])) >= 0;
     } else if (strcmp(t, "FACTION") == 0) {
         m->type = SM_FACTION;
         ok = a.argc == 3 && to_int(a.argv[1], &m->seat) && (m->faction = faction_from_name(a.argv[2])) >= 0;

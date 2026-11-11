@@ -44,6 +44,7 @@ typedef struct {
     long last_list;              /* 上次要房間列表的時間（秒） */
     int ready_sent;
     Faction faction[NUM_SEATS]; /* 房間裡雙方選的陣營（server 的 FACTION 訊息） */
+    GameMode mode;              /* 房間的勝利條件（server 的 MODE 訊息）；開戰後看 g.mode */
 
     GameState g;
     Map map;
@@ -120,6 +121,7 @@ ErrCode session_mark(Session *s, int target);
 ErrCode session_skill(Session *s, int target); /* 其他陣營的技能；不需要對象給 -1 */
 ErrCode session_pass(Session *s);              /* 放棄這次反擊 */
 void session_pick_faction(Session *s, Faction f);
+void session_pick_mode(Session *s, GameMode mode);
 ErrCode session_end(Session *s);
 /* 衝鋒要站的位置：目標旁邊走得到、花費最少的格子；找不到回傳 0 */
 int session_charge_spot(const Session *s, int target, int *x, int *y);

@@ -156,10 +156,10 @@ static void test_attack_limits(void)
 
     activate(&g, 10);
     CHECK(attack_limit(&g, 10) == 2);
-    int first = attack_need(&g, 10, 1, ATK_SHOOT);
+    int first = fate_bonus(&g, 10, 1, ATK_SHOOT);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 10, .target = 1, .kind = ATK_SHOOT, .splash = -1});
     CHECK(validate_shoot(&g, 1, 10, 1) == OK);
-    CHECK(attack_need(&g, 10, 1, ATK_SHOOT) == first - 2); /* 齊射：第二發門檻 −2 */
+    CHECK(fate_bonus(&g, 10, 1, ATK_SHOOT) == first + 1); /* 齊射：第二發命運骰 +1 */
 }
 
 static void test_attack_modifiers(void)
@@ -178,15 +178,15 @@ static void test_attack_modifiers(void)
     g.units[10].marked = 1;
     CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == 0); /* 標記抵銷 */
 
-    /* 腐臭：攻擊者在敵方旗手 2 格內，門檻 +2 */
+    /* 腐臭：攻擊者在敵方旗手 2 格內，命運骰 −1 */
     GameState p = setup(FAC_KINGDOM, FAC_PLAGUE);
     CHECK(p.units[10].type == U_PL_BANNER && p.units[11].type == U_PL_ASSASSIN);
     place(&p, 0, 5, 1);
     place(&p, 11, 6, 1);
     place(&p, 10, 9, 8);
-    int far = attack_need(&p, 0, 11, ATK_MELEE);
+    int far = fate_bonus(&p, 0, 11, ATK_MELEE);
     place(&p, 10, 5, 3);
-    CHECK(attack_need(&p, 0, 11, ATK_MELEE) == far + 2);
+    CHECK(fate_bonus(&p, 0, 11, ATK_MELEE) == far - 1);
 }
 
 static void test_damage_rules(void)
@@ -227,33 +227,27 @@ static void test_damage_rules(void)
     CHECK(f.units[7].skill_used && validate_skill(&f, 0, 7, -1) == E_ALREADY_DONE);
 }
 
-static void test_counteract(void)
+static void test_turn_order(void)
 {
-    /* 王國 4 人 vs 綠皮 8 人：王國動完之後，綠皮每動一次，王國可以反擊一次 */
+    /* 王國 4 人 vs 綠皮 8 人：輪流行動；王國動完之後綠皮連續動完（第二版規則沒有反擊） */
     GameState g = setup(FAC_KINGDOM, FAC_GREENSKIN);
     for (int k = 0; k < 4; k++) {
-        CHECK(g.turn_seat == 0 && !g.counter);
+        CHECK(g.turn_seat == 0);
         activate(&g, k);
         end_act(&g, k);
         activate(&g, 8 + k);
         end_act(&g, 8 + k);
     }
-    CHECK(g.turn_seat == 0 && g.counter);
-    CHECK(validate_activate(&g, 0, 0) == OK);
-    CHECK(validate_pass(&g, 0) == OK);
-    activate(&g, 0);
-    CHECK(g.ap == 1 && g.units[0].countered);
-    CHECK(move_budget(&g, 0) == COUNTER_MOVE);
-    end_act(&g, 0);
     CHECK(g.turn_seat == 1 && !g.counter);
-    activate(&g, 12);
-    end_act(&g, 12);
-    CHECK(g.counter && validate_activate(&g, 0, 0) == E_ALREADY_DONE); /* 每回合每人一次 */
-    apply(&g, (Event){.type = EV_PASS, .splash = -1});
-    CHECK(g.turn_seat == 1 && !g.counter);
-    CHECK(!game_round_over(&g));
+    CHECK(validate_activate(&g, 0, 0) == E_NOT_YOUR_TURN);
+    for (int k = 4; k < 8; k++) {
+        CHECK(g.turn_seat == 1);
+        activate(&g, 8 + k);
+        end_act(&g, 8 + k);
+    }
+    CHECK(game_round_over(&g));
     apply(&g, (Event){.type = EV_ROUND, .round = 1, .splash = -1});
-    CHECK(!g.units[0].countered && !g.units[0].done && g.turn_seat == 0);
+    CHECK(!g.units[0].done && g.turn_seat == 0 && g.round == 2);
 }
 
 static void test_infection_and_heal(void)
@@ -264,11 +258,11 @@ static void test_infection_and_heal(void)
     place(&g, 8, 9, 2);
     activate(&g, 4);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
-    CHECK(g.units[8].infected && g.units[8].hp == 10);
+    CHECK(g.units[8].infected && g.units[8].hp == 16); /* 劍士是指揮官，18 血 */
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 10); /* 啟動時不再扣血 */
+    CHECK(g.units[8].hp == 16); /* 啟動時不再扣血 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);
@@ -519,7 +513,7 @@ static void test_match_basics(void)
     CHECK(match_command(&m, 0, &c, &out) == OK);
     CHECK(out.n == 2 && out.ev[1].type == EV_GAME_OVER && out.ev[1].winner_seat == 0);
 
-    /* 一路逾時到回合結束：王國 4 人、矮人 5 人，最後一次有反擊機會，逾時當作放棄 */
+    /* 一路逾時到回合結束：王國 4 人、矮人 5 人（沒有反擊，所以不會有放棄） */
     match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_fixed, &six);
     int rounds = 0, passes = 0;
     for (int i = 0; i < 20 && m.g.round == 1; i++) {
@@ -529,28 +523,104 @@ static void test_match_basics(void)
             passes += out.ev[k].type == EV_PASS;
         }
     }
-    CHECK(rounds == 1 && passes == 1);
+    CHECK(rounds == 1 && passes == 0);
 }
 
 static void test_match_rage(void)
 {
-    /* 綠皮怒氣：每次啟動的第一次攻擊沒中，自動重擲一次；第二次攻擊就不會 */
+    /* 綠皮怒氣：每次啟動的第一次攻擊擲出大失誤，自動重擲一次 */
     Map map = test_map();
     Match m;
     EventList out;
-    RollSeq rs = {{2, 15, 3, 2}, 4, 0}; /* 擲 2 沒中 → 重擲 15 命中、傷害 3；第二擊擲 2 沒中、不重擲 */
+    RollSeq rs = {{1, 5, 3}, 3, 0}; /* 擲 1（斧手近戰沒有修正 → 大失誤）→ 重擲 5 重擊；傷害骰 3 */
     match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs);
-    CHECK(m.g.units[0].type == U_GS_WARBOSS);
-    place(&m.g, 0, 5, 2);
+    CHECK(m.g.units[1].type == U_GS_AXE);
+    place(&m.g, 1, 5, 2);
     place(&m.g, 8, 6, 2);
-    Cmd c = cmd(CMD_ACTIVATE, 0, 0, 0);
+    Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
+    match_command(&m, 0, &c, &out);
+    c = cmd(CMD_MELEE, 1, 8, 0);
+    CHECK(match_command(&m, 0, &c, &out) == OK);
+    CHECK(out.ev[0].roll == 1 && out.ev[0].reroll == 5 && out.ev[0].hit && out.ev[0].need == 5);
+    /* 斧手 1d6+1 擲 3 → 4，重擊 ×1.5 → 6，劍士聖甲 −1 → 5 */
+    CHECK(out.ev[0].dmg == 5);
+}
+
+/* 找一格河流：左邊一格是平地（目標站這裡）、再左邊能站人（攻擊者站這裡）；擊退掉河的測試用 */
+static int river_spot(const Map *mp, int *rx, int *ry)
+{
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 2; x < MAP_W; x++)
+            if (mp->tiles[y][x] == TILE_RIVER && mp->tiles[y][x - 1] == TILE_PLAIN &&
+                (mp->tiles[y][x - 2] == TILE_PLAIN || mp->tiles[y][x - 2] == TILE_FOREST)) {
+                *rx = x;
+                *ry = y;
+                return 1;
+            }
+    return 0;
+}
+
+static void test_fate_dice(void)
+{
+    CHECK(fate_damage(1, 5) == 0 && fate_damage(2, 5) == 5 && fate_damage(3, 5) == 5);
+    CHECK(fate_damage(4, 5) == 8 && fate_damage(5, 4) == 6 && fate_damage(6, 5) == 10);
+    CHECK(strcmp(fate_name(1), "大失誤") == 0 && strcmp(fate_name(6), "爆擊") == 0);
+
+    Map map = test_map();
+    Match m;
+    EventList out;
+    /* 大失誤 → 滑倒：長弓手近戰（門檻 10 → 修正 0）擲 1，糗事骰 1 = 滑倒 */
+    RollSeq rs = {{1, 1}, 2, 0};
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_seq, &rs);
+    place(&m.g, 1, 5, 2);
+    place(&m.g, 8, 6, 2);
+    int hp = m.g.units[1].hp;
+    Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
+    match_command(&m, 0, &c, &out);
+    c = cmd(CMD_MELEE, 1, 8, 0);
+    CHECK(match_command(&m, 0, &c, &out) == OK);
+    CHECK(out.n >= 2 && !out.ev[0].hit && out.ev[1].type == EV_FUMBLE && out.ev[1].aux == FUMBLE_SLIP);
+    CHECK(m.g.units[1].hp == hp - KNOCK_DAMAGE && m.g.active_unit == -1); /* 滑倒：行動直接結束 */
+    CHECK(m.g.units[8].hp == UNIT_STATS[U_DW_SHIELD].max_hp);
+
+    /* 爆擊 → 擊退：目標被推進河裡淘汰 */
+    int rx, ry;
+    CHECK(river_spot(&map, &rx, &ry));
+    int six = 6;
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_fixed, &six);
+    place(&m.g, 0, rx - 2, ry);
+    place(&m.g, 8, rx - 1, ry);
+    m.g.units[8].hp = 99;
+    c = cmd(CMD_ACTIVATE, 0, 0, 0);
     match_command(&m, 0, &c, &out);
     c = cmd(CMD_MELEE, 0, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 15 && out.ev[0].hit);
-    c = cmd(CMD_SHOOT, 0, 8, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].roll == 2 && out.ev[0].reroll == 0 && !out.ev[0].hit);
+    CHECK(out.ev[0].need == 6 && out.ev[1].type == EV_KNOCK && out.ev[1].aux == KNOCK_DROWN);
+    CHECK(!unit_alive(&m.g.units[8]) && m.g.units[8].x == rx);
+}
+
+static void test_decapitation(void)
+{
+    Map map = test_map();
+    Match m;
+    EventList out;
+    int three = 3;
+    for (int md = 0; md < MODE_COUNT; md++) {
+        match_start(&m, &map, FAC_KINGDOM, FAC_KINGDOM, roll_fixed, &three);
+        m.g.mode = (GameMode)md;
+        CHECK(commander_of(&m.g, 1) == 8 && is_commander(m.g.units[8].type));
+        place(&m.g, 1, 5, 2);
+        place(&m.g, 8, 6, 2);
+        m.g.units[8].hp = 1;
+        Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
+        match_command(&m, 0, &c, &out);
+        c = cmd(CMD_SHOOT, 1, 8, 0);
+        CHECK(match_command(&m, 0, &c, &out) == OK);
+        if (md == MODE_DECAP) /* 斬首：指揮官倒下就結束 */
+            CHECK(m.g.over && m.g.winner_seat == 0 && out.ev[out.n - 1].reason == OVER_COMMANDER);
+        else /* 殲滅：還有人活著就繼續 */
+            CHECK(!m.g.over);
+    }
 }
 
 static void test_match_forfeit(void)
@@ -642,7 +712,7 @@ int main(void)
     test_attack_limits();
     test_attack_modifiers();
     test_damage_rules();
-    test_counteract();
+    test_turn_order();
     test_infection_and_heal();
     test_skills();
     test_objectives_ctrl();
@@ -653,6 +723,8 @@ int main(void)
     test_kill_points();
     test_match_basics();
     test_match_rage();
+    test_fate_dice();
+    test_decapitation();
     test_match_forfeit();
     test_full_games();
 

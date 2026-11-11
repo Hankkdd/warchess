@@ -26,12 +26,13 @@
 #define UNITS_PER_SEAT 8                       /* 每一席最多幾名；實際人數看陣營 */
 #define NUM_UNITS (NUM_SEATS * UNITS_PER_SEAT) /* 席位 0 → 0–7，席位 1 → 8–15 */
 #define MAX_OBJECTIVES 4
-#define MAX_ROUNDS 4
+#define MAX_ROUNDS 6 /* 打滿還沒分出勝負就比擊殺分 */
 #define AP_PER_ACTIVATION 2
-#define DICE_SIDES 20
+#define FATE_SIDES 6 /* 命運骰：每次攻擊擲一顆 d6 決定結果 */
+#define KNOCK_DAMAGE 2 /* 被擊退撞到東西時受的傷害 */
 #define CHARGE_EXTRA_MOVE 2
 #define TURN_SECONDS 45 /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
-#define COUNTER_MOVE 1 /* 反擊時最多移動多少 */
+#define COUNTER_MOVE 1 /* 反擊時最多移動多少（第二版規則拿掉了反擊，留著給舊快照用不到） */
 
 typedef enum {
     TILE_PLAIN = 0,
@@ -168,6 +169,13 @@ typedef struct {
     int skill_used; /* 本回合用過「每回合一次」的技能 */
 } Unit;
 
+/* 勝利條件（開房間時選） */
+typedef enum {
+    MODE_DECAP = 0, /* 斬首：殺掉對方指揮官或全滅就贏 */
+    MODE_WIPE,      /* 殲滅：全滅才贏 */
+    MODE_COUNT
+} GameMode;
+
 typedef struct {
     Map map;
     Faction faction[NUM_SEATS];
@@ -180,6 +188,8 @@ typedef struct {
     int aimed;       /* 啟動中的長弓手已經瞄準 */
     int shots, melees; /* 這次啟動已經射擊、近戰幾次 */
     int score[NUM_SEATS];
+    GameMode mode;   /* 勝利條件 */
+    int followup;    /* 剛套用的攻擊後面還有一則事件要來（大失誤 → EV_FUMBLE、爆擊 → EV_KNOCK）；server 一定會接著送，不進快照 */
     Unit units[NUM_UNITS];
     uint32_t last_seq; /* 最後套用的事件流水號 */
     int over;          /* 對局已結束 */
@@ -198,6 +208,8 @@ typedef enum {
     EV_END_ACT,
     EV_PASS,    /* 放棄這次反擊 */
     EV_TIMEOUT, /* 回合逾時：unit 的行動直接結束（還沒啟動的也算行動過） */
+    EV_FUMBLE,  /* 命運骰 1：糗事。unit 出糗，kind 見 FumbleKind（存在 aux），target 是被波及的人，amount 是傷害 */
+    EV_KNOCK,   /* 命運骰 6：unit 被擊退到 (x,y)；aux 見 KnockResult，target 是撞到的人，amount 是撞擊傷害 */
     EV_ROUND,
     EV_GAME_OVER,
 } EventType;
@@ -212,7 +224,23 @@ typedef enum {
     OVER_ROUNDS,
     OVER_SURRENDER,
     OVER_DISCONNECT,
+    OVER_COMMANDER, /* 斬首模式：指揮官陣亡 */
 } OverReason;
+
+/* 命運骰擲出 1 時的糗事 */
+typedef enum {
+    FUMBLE_SLIP = 0, /* 滑倒：自己受傷，這次行動直接結束 */
+    FUMBLE_ALLY,     /* 打到旁邊的隊友 */
+    FUMBLE_THROW,    /* 武器脫手飛出去，砸到附近隨機一人 */
+} FumbleKind;
+
+/* 擊退的結果 */
+typedef enum {
+    KNOCK_MOVED = 0, /* 往後退一格 */
+    KNOCK_WALL,      /* 撞到山或地圖邊緣，受傷但沒動 */
+    KNOCK_UNIT,      /* 撞到別人，兩個都受傷 */
+    KNOCK_DROWN,     /* 掉進河裡，直接淘汰 */
+} KnockResult;
 
 typedef struct {
     EventType type;
@@ -221,9 +249,9 @@ typedef struct {
     int x, y;                  /* MOVE / CHARGE 的目的地 */
     int target;                /* ATTACK / CHARGE / HEAL / MARK / SKILL 的對象（SKILL 沒有對象時 -1） */
     AttackKind kind;           /* ATTACK（CHARGE 一定是近戰） */
-    int roll, roll2;           /* d20；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
+    int roll, roll2;           /* 命運骰 d6；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
     int reroll;                /* 綠皮怒氣（第一擊沒中）重擲的那一顆，沒有就是 0 */
-    int need, hit, dmg;        /* 門檻、是否命中、傷害（已含所有加成與減免） */
+    int need, hit, dmg;        /* need：加上修正後的命運值（1–6）；hit：不是大失誤；dmg：傷害（已含所有加成與減免） */
     int splash;                /* 斧狂戰士波及的另一名敵人，沒有就是 -1 */
     int amount;                /* HEAL / SKILL：回復量或技能的數值 */
     int aux;                   /* SKILL：汲取時回血的隊員 */
@@ -250,6 +278,9 @@ typedef enum {
 const char *err_name(ErrCode e);
 const char *over_reason_name(OverReason r);
 int faction_from_name(const char *name); /* 找不到回傳 -1 */
+const char *mode_name(GameMode m);  /* 協定用的名字 DECAP / WIPE */
+const char *mode_label(GameMode m); /* 中文：斬首 / 殲滅 */
+int mode_from_name(const char *name); /* 找不到回傳 -1 */
 const char *unit_glyph(UnitType t); /* 兵種名稱的第一個字，畫面上當代號用，例如「劍」 */
 const char *skill_name(Skill s);    /* 技能的中文名稱；沒有技能回傳 NULL */
 
@@ -258,6 +289,13 @@ int map_load(Map *m, int id, const char *path);
 
 /* 開局狀態：雙方照陣營的固定陣容放在出生點 */
 void game_init(GameState *g, const Map *m, Faction f0, Faction f1);
+int is_commander(UnitType t); /* 各陣營的指揮官：劍士、鐵衛隊長、戰酋、疫病祭司 */
+int commander_of(const GameState *g, int seat); /* 該席指揮官的編號 */
+/* 命運骰的修正（−2..+2）：兵種擅不擅長這種攻擊、遠距離射擊、號令、齊射、腐臭 */
+int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind);
+/* 命運值決定傷害倍率：2–3 原傷害、4–5 重擊 ×1.5、6 爆擊 ×2（1 是大失誤，沒有傷害） */
+int fate_damage(int fate, int rolled);
+const char *fate_name(int fate);
 
 /* ---- 查詢（純函式） ---- */
 int seat_of_unit(int unit_id);
@@ -280,7 +318,6 @@ int objective_owner(const GameState *g, int i);
 #define OBJ_RANGE 1 /* 據點周圍幾格內的隊員算數 */
 int objective_in_zone(const GameState *g, int i, int x, int y); /* (x,y) 在第 i 個據點的範圍內 */
 void objective_control(const GameState *g, int i, int ctrl[NUM_SEATS]); /* 範圍內雙方的控制值總和 */
-int attack_need(const GameState *g, int attacker, int target, AttackKind kind);
 int attack_mode(const GameState *g, int attacker, int target, AttackKind kind); /* +1 優勢、-1 劣勢 */
 void round_scores(const GameState *g, int score[NUM_SEATS]);
 /* 擊殺分：對方陣亡隊員的 KILL_VALUE 總和，不管是怎麼死的（攻擊、引爆波及、感染）。

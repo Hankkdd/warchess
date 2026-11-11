@@ -246,6 +246,7 @@ static void do_create(Lobby *L, Client *c, int vs_ai)
     }
     for (int s = 0; s < NUM_SEATS; s++)
         send_srv(c, &(SrvMsg){.type = SM_FACTION, .seat = s, .faction = r->faction[s]});
+    send_srv(c, &(SrvMsg){.type = SM_MODE, .mode = r->mode});
 }
 
 static void do_join(Lobby *L, Client *c, int room_id)
@@ -286,6 +287,7 @@ static void do_join(Lobby *L, Client *c, int room_id)
     }
     for (int s = 0; s < NUM_SEATS; s++)
         send_srv(c, &(SrvMsg){.type = SM_FACTION, .seat = s, .faction = r->faction[s]});
+    send_srv(c, &(SrvMsg){.type = SM_MODE, .mode = r->mode});
     pthread_mutex_unlock(&r->mu);
     pthread_mutex_unlock(&L->mu);
     LOG("%s 加入房間 %d（席位 %d）", c->name, room_id, seat);
@@ -308,6 +310,7 @@ static void do_ready(Client *c, Lobby *L)
     if (seat_taken(r, 0) && seat_taken(r, 1) && r->ready[0] && r->ready[1]) {
         r->dice_seed = (unsigned)time(NULL) ^ ((unsigned)r->id * 2654435761u);
         match_start(&r->match, &L->map, r->faction[0], r->faction[1], roll_rand_r, &r->dice_seed);
+        r->match.g.mode = r->mode;
         r->state = ROOM_PLAYING;
         reset_turn_timer(L, r);
         for (int s = 0; s < NUM_SEATS; s++) {
@@ -342,6 +345,27 @@ static void do_pick(Client *c, Faction f)
             send_srv(r->seats[s], &(SrvMsg){.type = SM_FACTION, .seat = c->seat, .faction = f});
     pthread_mutex_unlock(&r->mu);
     LOG("%s 選了 %s", c->name, FACTIONS[f].label);
+}
+
+static void do_pick_mode(Client *c, GameMode mode)
+{
+    Room *r = c->room;
+    if (!r) {
+        client_send_err(c, E_BAD_STATE, "not_in_room");
+        return;
+    }
+    pthread_mutex_lock(&r->mu);
+    if (r->state != ROOM_WAITING) {
+        pthread_mutex_unlock(&r->mu);
+        client_send_err(c, E_BAD_STATE, "not_waiting");
+        return;
+    }
+    r->mode = mode;
+    for (int s = 0; s < NUM_SEATS; s++)
+        if (r->seats[s])
+            send_srv(r->seats[s], &(SrvMsg){.type = SM_MODE, .mode = mode});
+    pthread_mutex_unlock(&r->mu);
+    LOG("%s 選了%s模式", c->name, mode_label(mode));
 }
 
 static void do_sync(Lobby *L, Client *c)
@@ -611,6 +635,9 @@ void client_handle_line(Lobby *L, Client *c, const char *line)
         break;
     case CMD_PICK_FACTION:
         do_pick(c, (Faction)cmd.faction);
+        break;
+    case CMD_PICK_MODE:
+        do_pick_mode(c, (GameMode)cmd.mode);
         break;
     case CMD_SYNC:
         do_sync(L, c);

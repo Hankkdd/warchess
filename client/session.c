@@ -165,6 +165,7 @@ static const char *over_text(const Session *s, const Event *e)
     case OVER_ROUNDS:     return "打滿回合比分數";
     case OVER_SURRENDER:  return i_won ? "對手投降" : "你投降了";
     case OVER_DISCONNECT: return i_won ? "對手斷線" : "連線中斷";
+    case OVER_COMMANDER:  return i_won ? "斬殺敵方指揮官" : "我方指揮官陣亡";
     }
     return "";
 }
@@ -185,24 +186,42 @@ static void describe_event(Session *s, const Event *e)
         /* 優勢或劣勢只看目標有沒有被標記、站在哪裡，套用攻擊後都沒變，可以直接算 */
         int mode = attack_mode(g, e->unit, e->target, e->kind);
         if (e->roll2)
-            snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
-        if (e->reroll) { /* 綠皮怒氣：第一擊沒中重擲 */
+            snprintf(dice, sizeof(dice), "命運骰 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
+        else
+            snprintf(dice, sizeof(dice), "命運骰 %d", e->roll);
+        if (e->reroll) { /* 綠皮怒氣：第一擊大失誤重擲 */
             size_t l = strlen(dice);
             snprintf(dice + l, sizeof(dice) - l, "，怒氣重擲 %d", e->reroll);
         }
-        else
-            snprintf(dice, sizeof(dice), "擲 %d", e->roll);
         const char *verb = e->type == EV_CHARGE ? "衝鋒" : e->kind == ATK_MELEE ? "近戰" : "射擊";
         if (e->hit)
-            add_log(s, "%s %s %s：%s／需要 %d，命中 %d 傷害", unit_label(g, e->unit), verb,
-                    unit_label(g, e->target), dice, e->need, e->dmg);
+            add_log(s, "%s %s %s：%s→%s，%d 傷害", unit_label(g, e->unit), verb, unit_label(g, e->target), dice,
+                    fate_name(e->need), e->dmg);
         else
-            add_log(s, "%s %s %s：%s／需要 %d，沒中", unit_label(g, e->unit), verb, unit_label(g, e->target),
-                    dice, e->need);
+            add_log(s, "%s %s %s：%s→大失誤！", unit_label(g, e->unit), verb, unit_label(g, e->target), dice);
         if (e->hit && g->units[e->target].hp <= 0)
             add_log(s, "%s 陣亡", unit_label(g, e->target));
         break;
     }
+    case EV_FUMBLE:
+        if (e->aux == FUMBLE_SLIP)
+            add_log(s, "%s 滑倒了！受 %d 傷害，這次行動結束", unit_label(g, e->unit), e->amount);
+        else if (e->aux == FUMBLE_ALLY)
+            add_log(s, "%s 打到隊友 %s！%d 傷害", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
+        else
+            add_log(s, "%s 的武器脫手飛出去，砸中 %s！%d 傷害", unit_label(g, e->unit), unit_label(g, e->target),
+                    e->amount);
+        break;
+    case EV_KNOCK:
+        if (e->aux == KNOCK_DROWN)
+            add_log(s, "%s 被擊飛掉進河裡，淘汰！", unit_label(g, e->unit));
+        else if (e->aux == KNOCK_UNIT)
+            add_log(s, "%s 被擊飛撞上 %s，兩人各受 %d 傷害", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
+        else if (e->aux == KNOCK_WALL)
+            add_log(s, "%s 被擊飛撞牆，受 %d 傷害", unit_label(g, e->unit), e->amount);
+        else
+            add_log(s, "%s 被擊飛到 (%d,%d)", unit_label(g, e->unit), e->x, e->y);
+        break;
     case EV_HEAL:
         add_log(s, "%s 治療 %s，回復 %d", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
         break;
@@ -365,6 +384,9 @@ void session_handle_line(Session *s, const char *line)
         if (m.seat >= 0 && m.seat < NUM_SEATS)
             s->faction[m.seat] = m.faction;
         break;
+    case SM_MODE:
+        s->mode = (GameMode)m.mode;
+        break;
     case SM_TIMER:
         s->turn_limit = m.limit;
         s->turn_deadline_ms = clock_ms() + m.seconds * 1000LL;
@@ -492,7 +514,7 @@ void session_sync(Session *s)
 
 int session_my_turn(const Session *s)
 {
-    return s->phase == PH_PLAYING && !s->pending && !s->awaiting_sync && !s->g.over &&
+    return s->phase == PH_PLAYING && !s->pending && !s->awaiting_sync && !s->g.over && !s->g.followup &&
            s->g.turn_seat == s->seat;
 }
 
@@ -623,6 +645,15 @@ void session_pick_faction(Session *s, Faction f)
         return;
     }
     send_cmd(s, (Cmd){.type = CMD_PICK_FACTION, .faction = f});
+}
+
+void session_pick_mode(Session *s, GameMode mode)
+{
+    if (s->phase != PH_ROOM || s->ready_sent) {
+        set_status(s, "要在房間裡、按準備之前選模式");
+        return;
+    }
+    send_cmd(s, (Cmd){.type = CMD_PICK_MODE, .mode = mode});
 }
 
 ErrCode session_end(Session *s)

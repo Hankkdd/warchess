@@ -14,7 +14,7 @@
 typedef int (*RollFn)(void *ctx, int sides);
 
 /* 一個指令最多產生：動作本身 + 回合結算 + 對局結束 */
-#define MATCH_MAX_EVENTS 4
+#define MATCH_MAX_EVENTS 8
 
 typedef struct {
     Event ev[MATCH_MAX_EVENTS];
