@@ -963,6 +963,9 @@ static void play_event_fx(Session *s)
             break;
         }
         case EV_KNOCK: {
+            /* 前一則是同一人的滑倒：這是滑出去，不是被打飛 */
+            const Event *prev = fxq_seen > 0 ? &s->fxq[(fxq_seen - 1) % SESSION_FXQ].ev : NULL;
+            int slid = prev && prev->type == EV_FUMBLE && prev->aux == FUMBLE_SLIP && prev->unit == e->unit;
             later = DICE_ROLL_SEC;
             double t0 = GetTime() + later;
             Vector3 v = Vector3Add(unit_center(g, e->unit), up);
@@ -978,7 +981,7 @@ static void play_event_fx(Session *s)
                 add_float(e->unit, "撞牆！", (Color){255, 220, 60, 255}, t0 + 0.1);
                 burst(v, 14, (Color){180, 170, 160, 255}, 1.2f, 1.0f, 0.5f, 0.07f, 4, later);
             } else {
-                add_float(e->unit, "擊飛！", (Color){255, 220, 60, 255}, t0 + 0.1);
+                add_float(e->unit, slid ? "滑出去！" : "擊飛！", (Color){255, 220, 60, 255}, t0 + 0.1);
                 burst(tile_center(g, ox, oy), 12, (Color){220, 205, 170, 255}, 1.0f, 0.8f, 0.5f, 0.06f, 3, later);
             }
             if (!quiet)
@@ -1766,6 +1769,11 @@ static void draw_panel(Session *s)
             snprintf(buf, sizeof(buf), "再點一次 %s%d（或按空白鍵）啟動", unit_glyph(g->units[pick_pending].type),
                      pick_pending);
             text(buf, x, y, 17, (Color){120, 255, 150, 255});
+            y += 22;
+        } else if (s->phase == PH_PLAYING && g->quota > 1) {
+            /* 人多的一方一輪可以連動多人 */
+            snprintf(buf, sizeof(buf), "%s這一輪還可以連動 %d 人", g->turn_seat == s->seat ? "你" : "對手", g->quota);
+            text(buf, x, y, 17, (Color){150, 200, 255, 255});
             y += 22;
         }
         for (int i = 0; i < s->log_n && i < 3; i++) {

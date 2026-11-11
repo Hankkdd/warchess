@@ -109,26 +109,74 @@ static int cheb(int ax, int ay, int bx, int by)
     return dx > dy ? dx : dy;
 }
 
-/* 攻擊之後（攻擊事件已經套用）：大失誤就出糗、爆擊就擊退 */
+/* 把 unit 往 (sx,sy) 推 steps 格：一路沒擋就移動；撞到山、邊緣、別人就停在前一格並受傷；掉進河裡淘汰 */
+static Event make_knock(const GameState *g, int unit, int sx, int sy, int steps)
+{
+    const Unit *t = &g->units[unit];
+    int x = t->x, y = t->y;
+    Event k = {.type = EV_KNOCK, .unit = unit, .target = -1, .aux = KNOCK_MOVED, .splash = -1};
+    for (int s = 0; s < steps; s++) {
+        int nx = x + sx, ny = y + sy, other;
+        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || g->map.tiles[ny][nx] == TILE_MOUNTAIN) {
+            k.aux = KNOCK_WALL;
+            k.amount = KNOCK_DAMAGE;
+            break;
+        }
+        if ((other = unit_at(g, nx, ny)) >= 0 && other != unit) {
+            k.aux = KNOCK_UNIT;
+            k.target = other;
+            k.amount = KNOCK_DAMAGE;
+            break;
+        }
+        x = nx;
+        y = ny;
+        if (g->map.tiles[ny][nx] == TILE_RIVER) {
+            k.aux = KNOCK_DROWN;
+            break;
+        }
+    }
+    k.x = x;
+    k.y = y;
+    return k;
+}
+
+/* 從 a 往 b 的方向（取差距大的那一軸）；重疊時用 fallback_seat 決定往哪邊 */
+static void push_dir(const Unit *a, const Unit *b, int *sx, int *sy)
+{
+    int dx = b->x - a->x, dy = b->y - a->y;
+    *sx = *sy = 0;
+    if (abs(dx) >= abs(dy) && dx != 0)
+        *sx = dx > 0 ? 1 : -1;
+    else if (dy != 0)
+        *sy = dy > 0 ? 1 : -1;
+    else
+        *sx = a->owner_seat == 0 ? 1 : -1;
+}
+
+/* 攻擊之後（攻擊事件已經套用）：
+ *   大失誤 → 糗事（滑倒會滑一格、打到的隊友會被打飛一格，所以後面可能再接一則擊飛）
+ *   命運值 5、6 → 擊飛 1、2 格
+ * 每一步產生的事件都要跟共用規則 apply_event 裡 followup 的判斷一致 */
 static void attack_followup(Match *m, EventList *out, const Event *atk)
 {
     const GameState *g = &m->g;
     const Unit *a = &g->units[atk->unit];
     if (!atk->hit) {
         Event f = {.type = EV_FUMBLE, .unit = atk->unit, .target = atk->unit, .aux = FUMBLE_SLIP,
-                   .amount = KNOCK_DAMAGE, .splash = -1};
+                   .amount = FUMBLE_SLIP_DAMAGE, .splash = -1};
         int kind = m->roll(m->roll_ctx, 3) - 1;
         int cand[NUM_UNITS], n = 0;
-        if (kind == FUMBLE_ALLY) { /* 旁邊的隊友 */
+        if (kind == FUMBLE_ALLY) { /* 旁邊的隊友吃 1.5 倍的這一擊 */
             for (int i = 0; i < NUM_UNITS; i++)
                 if (i != atk->unit && unit_alive(&g->units[i]) && g->units[i].owner_seat == a->owner_seat &&
                     abs(g->units[i].x - a->x) + abs(g->units[i].y - a->y) == 1)
                     cand[n++] = i;
             if (n) {
                 const UnitStats *st = stats_of(a);
+                int rolled = roll_dice(m, atk->kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg);
                 f.aux = FUMBLE_ALLY;
                 f.target = cand[m->roll(m->roll_ctx, n) - 1];
-                f.amount = roll_dice(m, atk->kind == ATK_SHOOT ? st->shoot_dmg : st->melee_dmg);
+                f.amount = rolled + (rolled + 1) / 2;
             }
         } else if (kind == FUMBLE_THROW) { /* 武器飛出去：2 格內隨機一人，敵我不分 */
             for (int i = 0; i < NUM_UNITS; i++)
@@ -137,44 +185,27 @@ static void attack_followup(Match *m, EventList *out, const Event *atk)
             if (n) {
                 f.aux = FUMBLE_THROW;
                 f.target = cand[m->roll(m->roll_ctx, n) - 1];
-                f.amount = KNOCK_DAMAGE;
+                f.amount = FUMBLE_THROW_DAMAGE;
             }
         }
         emit(m, out, f); /* 找不到可以波及的人就是滑倒 */
+        if (f.aux == FUMBLE_SLIP && unit_alive(&g->units[atk->unit])) {
+            static const int dx[] = {1, -1, 0, 0}, dy[] = {0, 0, 1, -1};
+            int d = m->roll(m->roll_ctx, 4) - 1; /* 往隨機方向滑一格 */
+            emit(m, out, make_knock(g, atk->unit, dx[d], dy[d], 1));
+        } else if (f.aux == FUMBLE_ALLY && unit_alive(&g->units[f.target])) {
+            int sx, sy;
+            push_dir(a, &g->units[f.target], &sx, &sy);
+            emit(m, out, make_knock(g, f.target, sx, sy, 1));
+        }
         return;
     }
     const Unit *t = &g->units[atk->target];
-    if (atk->need < FATE_SIDES || !unit_alive(t))
+    if (atk->need < 5 || !unit_alive(t))
         return;
-    /* 爆擊：往「攻擊者 → 目標」的方向推一格（取差距大的那一軸） */
-    int dx = t->x - a->x, dy = t->y - a->y;
-    int sx = 0, sy = 0;
-    if (abs(dx) >= abs(dy) && dx != 0)
-        sx = dx > 0 ? 1 : -1;
-    else
-        sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
-    if (sx == 0 && sy == 0)
-        sx = a->owner_seat == 0 ? 1 : -1;
-    int nx = t->x + sx, ny = t->y + sy;
-    Event k = {.type = EV_KNOCK, .unit = atk->target, .x = t->x, .y = t->y, .target = -1, .splash = -1};
-    int other;
-    if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || g->map.tiles[ny][nx] == TILE_MOUNTAIN) {
-        k.aux = KNOCK_WALL;
-        k.amount = KNOCK_DAMAGE;
-    } else if ((other = unit_at(g, nx, ny)) >= 0) {
-        k.aux = KNOCK_UNIT;
-        k.target = other;
-        k.amount = KNOCK_DAMAGE;
-    } else if (g->map.tiles[ny][nx] == TILE_RIVER) {
-        k.aux = KNOCK_DROWN;
-        k.x = nx;
-        k.y = ny;
-    } else {
-        k.aux = KNOCK_MOVED;
-        k.x = nx;
-        k.y = ny;
-    }
-    emit(m, out, k);
+    int sx, sy;
+    push_dir(a, t, &sx, &sy);
+    emit(m, out, make_knock(g, atk->target, sx, sy, atk->need >= FATE_SIDES ? 2 : 1));
 }
 
 static Event resolve_skill(Match *m, int unit, int target)

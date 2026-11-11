@@ -229,25 +229,30 @@ static void test_damage_rules(void)
 
 static void test_turn_order(void)
 {
-    /* 王國 4 人 vs 綠皮 8 人：輪流行動；王國動完之後綠皮連續動完（第二版規則沒有反擊） */
+    /* 王國 4 人 vs 綠皮 8 人：每一輪可以連動「我方剩下人數 ÷ 對方剩下人數」名（無條件進位），
+     * 人少的一方不會在最後乾等（第二版規則沒有反擊） */
     GameState g = setup(FAC_KINGDOM, FAC_GREENSKIN);
-    for (int k = 0; k < 4; k++) {
-        CHECK(g.turn_seat == 0);
-        activate(&g, k);
-        end_act(&g, k);
-        activate(&g, 8 + k);
-        end_act(&g, 8 + k);
+    int order[12], n = 0;
+    while (!game_round_over(&g) && n < 12) {
+        int seat = g.turn_seat, quota = g.quota;
+        CHECK(quota >= 1);
+        for (int q = 0; q < quota; q++) {
+            int u = -1;
+            for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT && u < 0; i++)
+                if (validate_activate(&g, seat, i) == OK)
+                    u = i;
+            CHECK(u >= 0 && g.turn_seat == seat);
+            activate(&g, u);
+            end_act(&g, u);
+            order[n++] = seat;
+        }
     }
-    CHECK(g.turn_seat == 1 && !g.counter);
-    CHECK(validate_activate(&g, 0, 0) == E_NOT_YOUR_TURN);
-    for (int k = 4; k < 8; k++) {
-        CHECK(g.turn_seat == 1);
-        activate(&g, 8 + k);
-        end_act(&g, 8 + k);
-    }
-    CHECK(game_round_over(&g));
+    /* 王國 1、綠皮 3（8÷3）、王國 1、綠皮 3（5÷2）、王國 1、綠皮 2、王國 1 → 雙方一起動完 */
+    static const int want[12] = {0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0};
+    CHECK(n == 12 && memcmp(order, want, sizeof(want)) == 0);
+    CHECK(!g.counter);
     apply(&g, (Event){.type = EV_ROUND, .round = 1, .splash = -1});
-    CHECK(!g.units[0].done && g.turn_seat == 0 && g.round == 2);
+    CHECK(!g.units[0].done && g.turn_seat == 0 && g.round == 2 && g.quota == 1);
 }
 
 static void test_infection_and_heal(void)
@@ -258,11 +263,11 @@ static void test_infection_and_heal(void)
     place(&g, 8, 9, 2);
     activate(&g, 4);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
-    CHECK(g.units[8].infected && g.units[8].hp == 16); /* 劍士是指揮官，18 血 */
+    CHECK(g.units[8].infected && g.units[8].hp == 27); /* 劍士是指揮官，29 血 */
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 16); /* 啟動時不再扣血 */
+    CHECK(g.units[8].hp == 27); /* 啟動時不再扣血 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);
@@ -311,7 +316,8 @@ static void test_skills(void)
     activate(&e, gob);
     apply(&e, (Event){.type = EV_SKILL, .unit = gob, .target = -1, .amount = 6, .aux = -1, .splash = -1});
     CHECK(e.units[8].hp == hulk_hp - 5 && e.units[1].hp == axe_hp - 6 && e.units[9].hp == far_hp);
-    CHECK(!unit_alive(&e.units[gob]) && e.active_unit == -1 && e.turn_seat == 1);
+    /* 綠皮 8 人對腐沼 6 人，這一輪可以連動 2 名：自爆之後還是綠皮 */
+    CHECK(!unit_alive(&e.units[gob]) && e.active_unit == -1 && e.turn_seat == 0 && e.quota == 1);
 
     GameState p = setup(FAC_PLAGUE, FAC_KINGDOM);
     activate(&p, 1); /* 疫病祭司 (0,4) */
@@ -542,8 +548,8 @@ static void test_match_rage(void)
     c = cmd(CMD_MELEE, 1, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
     CHECK(out.ev[0].roll == 1 && out.ev[0].reroll == 5 && out.ev[0].hit && out.ev[0].need == 5);
-    /* 斧手 1d6+1 擲 3 → 4，重擊 ×1.5 → 6，劍士聖甲 −1 → 5 */
-    CHECK(out.ev[0].dmg == 5);
+    /* 斧手 1d6+1 擲 3 → 4，重擊 ×1.25 → 5，劍士聖甲 −1 → 4 */
+    CHECK(out.ev[0].dmg == 4);
 }
 
 /* 找一格河流：左邊一格是平地（目標站這裡）、再左邊能站人（攻擊者站這裡）；擊退掉河的測試用 */
@@ -563,14 +569,14 @@ static int river_spot(const Map *mp, int *rx, int *ry)
 static void test_fate_dice(void)
 {
     CHECK(fate_damage(1, 5) == 0 && fate_damage(2, 5) == 5 && fate_damage(3, 5) == 5);
-    CHECK(fate_damage(4, 5) == 8 && fate_damage(5, 4) == 6 && fate_damage(6, 5) == 10);
+    CHECK(fate_damage(4, 5) == 7 && fate_damage(5, 4) == 5 && fate_damage(6, 5) == 8);
     CHECK(strcmp(fate_name(1), "大失誤") == 0 && strcmp(fate_name(6), "爆擊") == 0);
 
     Map map = test_map();
     Match m;
     EventList out;
-    /* 大失誤 → 滑倒：長弓手近戰（門檻 10 → 修正 0）擲 1，糗事骰 1 = 滑倒 */
-    RollSeq rs = {{1, 1}, 2, 0};
+    /* 大失誤 → 滑倒：長弓手近戰（門檻 10 → 修正 0）擲 1，糗事骰 1 = 滑倒，方向骰 2 = 往左滑 */
+    RollSeq rs = {{1, 1, 2}, 3, 0};
     match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_seq, &rs);
     place(&m.g, 1, 5, 2);
     place(&m.g, 8, 6, 2);
@@ -580,7 +586,8 @@ static void test_fate_dice(void)
     c = cmd(CMD_MELEE, 1, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
     CHECK(out.n >= 2 && !out.ev[0].hit && out.ev[1].type == EV_FUMBLE && out.ev[1].aux == FUMBLE_SLIP);
-    CHECK(m.g.units[1].hp == hp - KNOCK_DAMAGE && m.g.active_unit == -1); /* 滑倒：行動直接結束 */
+    CHECK(m.g.units[1].hp == hp - FUMBLE_SLIP_DAMAGE && m.g.active_unit == -1); /* 滑倒：行動直接結束 */
+    CHECK(out.ev[2].type == EV_KNOCK && m.g.units[1].x == 4); /* 往左滑了一格 */
     CHECK(m.g.units[8].hp == UNIT_STATS[U_DW_SHIELD].max_hp);
 
     /* 爆擊 → 擊退：目標被推進河裡淘汰 */

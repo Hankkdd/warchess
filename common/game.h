@@ -30,6 +30,8 @@
 #define AP_PER_ACTIVATION 2
 #define FATE_SIDES 6 /* 命運骰：每次攻擊擲一顆 d6 決定結果 */
 #define KNOCK_DAMAGE 2 /* 被擊退撞到東西時受的傷害 */
+#define FUMBLE_SLIP_DAMAGE 3  /* 滑倒自己受的傷害（接著往隨機方向滑一格） */
+#define FUMBLE_THROW_DAMAGE 4 /* 武器脫手砸到人的傷害 */
 #define CHARGE_EXTRA_MOVE 2
 #define TURN_SECONDS 45 /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
 #define COUNTER_MOVE 1 /* 反擊時最多移動多少（第二版規則拿掉了反擊，留著給舊快照用不到） */
@@ -189,6 +191,7 @@ typedef struct {
     int shots, melees; /* 這次啟動已經射擊、近戰幾次 */
     int score[NUM_SEATS];
     GameMode mode;   /* 勝利條件 */
+    int quota;       /* 這一輪輪到的一方還能連續啟動幾名（人多的一方一輪動多人，雙方差不多同時動完） */
     int followup;    /* 剛套用的攻擊後面還有一則事件要來（大失誤 → EV_FUMBLE、爆擊 → EV_KNOCK）；server 一定會接著送，不進快照 */
     Unit units[NUM_UNITS];
     uint32_t last_seq; /* 最後套用的事件流水號 */
@@ -229,17 +232,17 @@ typedef enum {
 
 /* 命運骰擲出 1 時的糗事 */
 typedef enum {
-    FUMBLE_SLIP = 0, /* 滑倒：自己受傷，這次行動直接結束 */
-    FUMBLE_ALLY,     /* 打到旁邊的隊友 */
-    FUMBLE_THROW,    /* 武器脫手飛出去，砸到附近隨機一人 */
+    FUMBLE_SLIP = 0, /* 滑倒：自己受傷、往隨機方向滑一格，這次行動直接結束 */
+    FUMBLE_ALLY,     /* 打到旁邊的隊友：1.5 倍傷害，再把他打飛一格 */
+    FUMBLE_THROW,    /* 武器脫手：砸到 2 格內隨機一人，自己去撿武器，行動結束 */
 } FumbleKind;
 
 /* 擊退的結果 */
 typedef enum {
-    KNOCK_MOVED = 0, /* 往後退一格 */
-    KNOCK_WALL,      /* 撞到山或地圖邊緣，受傷但沒動 */
-    KNOCK_UNIT,      /* 撞到別人，兩個都受傷 */
-    KNOCK_DROWN,     /* 掉進河裡，直接淘汰 */
+    KNOCK_MOVED = 0, /* 一路沒擋，退到 (x,y) */
+    KNOCK_WALL,      /* 撞到山或地圖邊緣：停在 (x,y)，受傷 */
+    KNOCK_UNIT,      /* 撞到別人：停在 (x,y)，兩個都受傷 */
+    KNOCK_DROWN,     /* 掉進 (x,y) 的河裡，直接淘汰 */
 } KnockResult;
 
 typedef struct {
@@ -293,7 +296,8 @@ int is_commander(UnitType t); /* 各陣營的指揮官：劍士、鐵衛隊長�
 int commander_of(const GameState *g, int seat); /* 該席指揮官的編號 */
 /* 命運骰的修正（−2..+2）：兵種擅不擅長這種攻擊、遠距離射擊、號令、齊射、腐臭 */
 int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind);
-/* 命運值決定傷害倍率：2–3 原傷害、4–5 重擊 ×1.5、6 爆擊 ×2（1 是大失誤，沒有傷害） */
+/* 命運值決定傷害倍率：2–3 原傷害、4–5 重擊 ×1.25、6 爆擊 ×1.5（都無條件進位；1 是大失誤，沒有傷害）
+ * 命運值 5 擊飛 1 格、6 擊飛 2 格 */
 int fate_damage(int fate, int rolled);
 const char *fate_name(int fate);
 

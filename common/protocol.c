@@ -276,17 +276,17 @@ int fmt_event(char *buf, size_t sz, const Event *e)
 }
 
 /* SNAPSHOT <seq> <map> <round> <turn> <active> <ap> <counter> <moved> <aimed> <shots> <melees>
- *          <faction0> <faction1> <mode> <score0> <score1> <unit> ...
+ *          <faction0> <faction1> <mode> <quota> <score0> <score1> <unit> ...
  * unit = id,type,x,y,hp,done,marked,infected,countered,buff_need,buff_dmg,move_bonus,skill_used
  * 只列出有的隊員（空位不列）；所屬席位由 id 決定 */
-#define SNAP_HEAD 17
+#define SNAP_HEAD 18
 #define UNIT_FIELDS 13
 
 int fmt_snapshot(char *buf, size_t sz, const GameState *g)
 {
-    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %s %d %d", g->last_seq, g->map.id,
+    int n = put(buf, sz, "SNAPSHOT %u %d %d %d %d %d %d %d %d %d %d %s %s %s %d %d %d", g->last_seq, g->map.id,
                 g->round, g->turn_seat, g->active_unit, g->ap, g->counter, g->moved, g->aimed, g->shots, g->melees,
-                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, mode_name(g->mode), g->score[0],
+                FACTIONS[g->faction[0]].name, FACTIONS[g->faction[1]].name, mode_name(g->mode), g->quota, g->score[0],
                 g->score[1]);
     if (n < 0)
         return -1;
@@ -388,7 +388,8 @@ static int parse_snapshot(const Args *a, GameState *g)
             return 0;
     int f0 = faction_from_name(a->argv[12]), f1 = faction_from_name(a->argv[13]);
     int md = mode_from_name(a->argv[14]);
-    if (f0 < 0 || f1 < 0 || md < 0 || !to_int(a->argv[15], &g->score[0]) || !to_int(a->argv[16], &g->score[1]))
+    if (f0 < 0 || f1 < 0 || md < 0 || !to_int(a->argv[15], &g->quota) || !to_int(a->argv[16], &g->score[0]) ||
+        !to_int(a->argv[17], &g->score[1]))
         return 0;
     g->mode = (GameMode)md;
     g->faction[0] = (Faction)f0;

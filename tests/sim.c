@@ -107,9 +107,12 @@ int main(int argc, char *argv[])
     for (int a = 0; a < FACTION_COUNT; a++)
         for (int b = a + 1; b < FACTION_COUNT; b++) {
             const Result *res = &r[a][b];
-            printf("  %s vs %s：%d／%d／平手 %d，平均分 %.2f : %.2f，全滅結束 %.0f%%\n", FACTIONS[a].label,
-                   FACTIONS[b].label, res->wins_a, res->wins_b, res->draws, (double)res->score_a / res->games,
-                   (double)res->score_b / res->games, 100.0 * res->wipeouts / res->games);
+            if (res->games == 0)
+                continue; /* 只跑某個陣營時，其他組合沒有跑 */
+            printf("  %s vs %s：%d／%d／平手 %d，平均分 %.2f : %.2f，全滅結束 %.0f%%，平均 %.1f 回合\n",
+                   FACTIONS[a].label, FACTIONS[b].label, res->wins_a, res->wins_b, res->draws,
+                   (double)res->score_a / res->games, (double)res->score_b / res->games,
+                   100.0 * res->wipeouts / res->games, (double)res->rounds_total / res->games);
         }
     printf("\n先手（席位 0）勝率：%.1f%%\n", 100.0 * seat0_wins / total);
     printf("\n技能使用次數（全部場次）：\n");

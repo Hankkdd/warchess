@@ -11,30 +11,30 @@
 
 /*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 18, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
-    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 7, 2, 6, 5, D(1, 6, 2), 10, D(1, 4, 0), SK_AIM, 0, 2},
-    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 8, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 1), SK_HEAL, 0, 2},
-    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 8, 4, 4, 8, D(1, 6, 1), 8, D(1, 6, 0), SK_MARK, 0, 2},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 29, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
+    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 11, 2, 6, 5, D(1, 6, 2), 10, D(1, 4, 0), SK_AIM, 0, 2},
+    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 13, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 1), SK_HEAL, 0, 2},
+    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 13, 4, 4, 8, D(1, 6, 1), 8, D(1, 6, 0), SK_MARK, 0, 2},
 
-    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 19, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
-    [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 15, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
-    [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 9, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
-    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "弩手", FAC_DWARF, 9, 3, 4, 8, D(1, 6, 0), 9, D(1, 4, 0), SK_NONE, 0, 2},
-    [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 11, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
+    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 30, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
+    [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 24, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
+    [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 14, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
+    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "弩手", FAC_DWARF, 14, 3, 4, 8, D(1, 6, 0), 9, D(1, 4, 0), SK_NONE, 0, 2},
+    [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 18, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
 
-    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 17, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
-    [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 3, 4, 0, 0, NO_DICE, 0, NO_DICE, SK_EXPLODE, 0, 0},
-    [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 7, 3, 0, 0, NO_DICE, 7, D(1, 6, 1), SK_NONE, 0, 1},
-    [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 7, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 0), SK_NONE, PA_PIERCE, 1},
-    [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 14, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
-    [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 6, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
+    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 27, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
+    [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 5, 4, 0, 0, NO_DICE, 0, NO_DICE, SK_EXPLODE, 0, 0},
+    [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 11, 3, 0, 0, NO_DICE, 7, D(1, 6, 1), SK_NONE, 0, 1},
+    [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 11, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 0), SK_NONE, PA_PIERCE, 1},
+    [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 22, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
+    [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 10, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
 
-    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 17, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
-    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 19, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
-    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 10, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
-    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 8, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
-    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 8, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
-    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 8, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
+    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 27, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
+    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 30, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
+    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 16, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
+    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 13, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
+    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 13, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
+    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 13, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
 };
 
 /* 擊殺分：每個陣營全滅時對方拿到的總分都是 8，人少的陣營每名比較值錢。
@@ -49,7 +49,7 @@ const int KILL_VALUE[UNIT_TYPE_COUNT] = {
 
 const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
     [U_SWORDSMAN] = "衝鋒（技能，2 點）：移動力 +2 走到敵人旁邊，接一次近戰",
-    [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊傷害加倍",
+    [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊命運骰 +2",
     [U_PRIEST] = "治療（技能，1 點）：3 格內的一名隊友回 1d6+2 血，並解除感染",
     [U_RANGER] = "標記（技能，1 點）：射程內一名敵人到回合結束前，全隊攻擊它都取得優勢",
     [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2、傷害 +2",
@@ -250,6 +250,8 @@ int map_load(Map *m, int id, const char *path)
     return 0;
 }
 
+static void start_turn(GameState *g, int seat); /* 下面定義 */
+
 void game_init(GameState *g, const Map *m, Faction f0, Faction f1)
 {
     memset(g, 0, sizeof(*g));
@@ -275,6 +277,7 @@ void game_init(GameState *g, const Map *m, Faction f0, Faction f1)
             u->hp = UNIT_STATS[u->type].max_hp;
         }
     }
+    start_turn(g, 0); /* 第一輪的連動名額 */
 }
 
 /* ---- 查詢 ---- */
@@ -484,6 +487,8 @@ int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind)
         b -= 1; /* 腐臭 */
     if (a->buff_need < 0)
         b += 1; /* 號令 */
+    if (kind == ATK_SHOOT && g->aimed && g->active_unit == attacker)
+        b += 2; /* 瞄準 */
     if (kind == ATK_SHOOT && (s->passive & PA_VOLLEY) && g->active_unit == attacker && g->shots >= 1)
         b += 1; /* 齊射 */
     return b > 2 ? 2 : b < -2 ? -2 : b;
@@ -494,9 +499,9 @@ int fate_damage(int fate, int rolled)
     if (fate <= 1)
         return 0;
     if (fate >= 6)
-        return rolled * 2;
+        return rolled + (rolled + 1) / 2; /* 爆擊 ×1.5 */
     if (fate >= 4)
-        return rolled + (rolled + 1) / 2;
+        return rolled + (rolled + 3) / 4; /* 重擊 ×1.25 */
     return rolled;
 }
 
@@ -539,8 +544,6 @@ int final_damage(const GameState *g, int attacker, int target, AttackKind kind, 
     const Unit *a = &g->units[attacker];
     const Unit *t = &g->units[target];
     int d = rolled;
-    if (kind == ATK_SHOOT && g->aimed && g->active_unit == attacker)
-        d *= 2; /* 瞄準 */
     if (kind == ATK_MELEE && faction_of(g, attacker) == FAC_GREENSKIN && g->moved && g->active_unit == attacker)
         d += 2; /* 綠皮衝鋒 */
     if ((stats_of(a)->passive & PA_EXECUTE) && t->infected)
@@ -822,13 +825,32 @@ ErrCode validate_pass(const GameState *g, int seat)
 /* ---- 套用事件 ---- */
 
 /* 決定下一個輪到誰；雙方都動完 → 回合結束（由 server 送 EV_ROUND） */
+static int ready_count(const GameState *g, int seat)
+{
+    int n = 0;
+    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
+        n += unit_alive(&g->units[i]) && !g->units[i].done;
+    return n;
+}
+
+/* 輪到 seat：這一輪可以連動「我方剩下人數 ÷ 對方剩下人數」（無條件進位）名 */
+static void start_turn(GameState *g, int seat)
+{
+    int mine = ready_count(g, seat), theirs = ready_count(g, 1 - seat);
+    g->turn_seat = seat;
+    g->quota = theirs == 0 ? mine : (mine + theirs - 1) / theirs;
+    if (g->quota < 1)
+        g->quota = 1;
+}
+
 static void next_turn(GameState *g)
 {
-    /* 對方還有隊員沒動就換對方，不然我方繼續（第二版規則拿掉了反擊） */
-    int other = 1 - g->turn_seat;
+    /* 這一輪的名額還沒用完就繼續；不然換對方（對方都動完了就我方繼續）。第二版規則拿掉了反擊 */
+    int cur = g->turn_seat, other = 1 - cur;
     g->counter = 0;
-    if (can_activate_any(g, other))
-        g->turn_seat = other;
+    if (--g->quota > 0 && can_activate_any(g, cur))
+        return;
+    start_turn(g, can_activate_any(g, other) ? other : cur);
 }
 
 static void finish_activation(GameState *g)
@@ -880,7 +902,7 @@ static void resolve_attack(GameState *g, const Event *ev, AttackKind kind)
     a->buff_dmg = 0;
     if (kind == ATK_SHOOT) {
         g->shots++;
-        g->aimed = 0; /* 瞄準只加倍下一發 */
+        g->aimed = 0; /* 瞄準只加強下一發 */
     } else {
         g->melees++;
     }
@@ -1005,16 +1027,15 @@ void apply_event(GameState *g, const Event *ev)
     case EV_FUMBLE:
         if (ev->target >= 0 && ev->amount > 0)
             hurt(&g->units[ev->target], ev->amount);
-        /* 滑倒、或出糗的人自己倒下：這次行動直接結束 */
-        if (g->active_unit == ev->unit && (ev->aux == FUMBLE_SLIP || !unit_alive(&g->units[ev->unit])))
+        /* 滑倒、武器脫手、或出糗的人自己倒下：這次行動直接結束 */
+        if (g->active_unit == ev->unit &&
+            (ev->aux == FUMBLE_SLIP || ev->aux == FUMBLE_THROW || !unit_alive(&g->units[ev->unit])))
             finish_activation(g);
         break;
     case EV_KNOCK: {
         Unit *u = &g->units[ev->unit];
-        if (ev->aux == KNOCK_MOVED || ev->aux == KNOCK_DROWN) {
-            u->x = ev->x;
-            u->y = ev->y;
-        }
+        u->x = ev->x; /* 撞到東西時是停下來的那一格 */
+        u->y = ev->y;
         if (ev->aux == KNOCK_DROWN)
             u->hp = 0;
         else if (ev->amount > 0)
@@ -1046,6 +1067,7 @@ void apply_event(GameState *g, const Event *ev)
             u->buff_need = 0;
             u->buff_dmg = 0;
         }
+        start_turn(g, 0);
         break;
     case EV_GAME_OVER:
         g->over = 1;
@@ -1055,7 +1077,17 @@ void apply_event(GameState *g, const Event *ev)
         g->counter = 0;
         break;
     }
-    if (ev->type == EV_ATTACK || ev->type == EV_CHARGE) /* 規則跟 server 的 attack_followup 一樣 */
-        g->followup = !ev->hit || (ev->need >= FATE_SIDES && unit_alive(&g->units[ev->target]));
+    /* 輪到的一方已經沒人能動、另一方還有（例如被擊飛撞死了最後一個還沒動的人）：換手，不然會卡住 */
+    if (!g->over && g->active_unit == -1 && !can_activate_any(g, g->turn_seat) &&
+        can_activate_any(g, 1 - g->turn_seat))
+        start_turn(g, 1 - g->turn_seat);
+    /* 後面還有事件要來嗎（規則跟 server 的 attack_followup 一樣）：
+     * 攻擊大失誤 → 糗事；命運值 5、6 而且目標還活著 → 擊飛；
+     * 滑倒而且人還活著 → 滑一格；打到隊友而且隊友還活著 → 隊友被打飛 */
+    if (ev->type == EV_ATTACK || ev->type == EV_CHARGE)
+        g->followup = !ev->hit || (ev->need >= 5 && unit_alive(&g->units[ev->target]));
+    else if (ev->type == EV_FUMBLE)
+        g->followup = (ev->aux == FUMBLE_SLIP && unit_alive(&g->units[ev->unit])) ||
+                      (ev->aux == FUMBLE_ALLY && ev->target >= 0 && unit_alive(&g->units[ev->target]));
     g->last_seq = ev->seq;
 }
