@@ -180,19 +180,20 @@ static void describe_event(Session *s, const Event *e)
     case EV_MOVE:
         add_log(s, "%s 移動到 (%d,%d)", unit_label(g, e->unit), e->x, e->y);
         break;
-    case EV_ATTACK:
-    case EV_CHARGE: {
+    case EV_ATTACK: {
         char dice[96];
-        /* 優勢或劣勢只看目標有沒有被標記、站在哪裡，套用攻擊後都沒變，可以直接算 */
+        /* 優勢或劣勢只看狀態，套用攻擊後大多沒變，拿來顯示夠準 */
         int mode = attack_mode(g, e->unit, e->target, e->kind);
         int used = e->roll;
         if (e->roll2) {
             used = mode > 0 ? (e->roll > e->roll2 ? e->roll : e->roll2) : (e->roll < e->roll2 ? e->roll : e->roll2);
-            snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
+            snprintf(dice, sizeof(dice), "擲 %d、%d", e->roll, e->roll2);
         } else {
             snprintf(dice, sizeof(dice), "擲 %d", e->roll);
         }
-        const char *verb = e->type == EV_CHARGE ? "衝鋒" : e->kind == ATK_MELEE ? "近戰" : "射擊";
+        const char *verb = e->unit != g->active_unit && g->active_unit >= 0 ? "藉機攻擊"
+                           : e->kind == ATK_MELEE                         ? "近戰"
+                                                                          : "射擊";
         if (e->hit)
             add_log(s, "%s %s %s：%s／需要 %d，%s %d 傷害", unit_label(g, e->unit), verb, unit_label(g, e->target), dice,
                     e->need, used == DICE_SIDES ? "爆擊！" : "命中", e->dmg);
@@ -203,43 +204,43 @@ static void describe_event(Session *s, const Event *e)
             add_log(s, "%s 陣亡", unit_label(g, e->target));
         break;
     }
-    case EV_KNOCK:
-        if (e->aux == KNOCK_DROWN)
-            add_log(s, "%s 被擊飛掉進河裡，淘汰！", unit_label(g, e->unit));
-        else if (e->aux == KNOCK_UNIT)
-            add_log(s, "%s 被擊飛撞上 %s，兩人各受 %d 傷害", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
-        else if (e->aux == KNOCK_WALL)
-            add_log(s, "%s 被擊飛撞牆，受 %d 傷害", unit_label(g, e->unit), e->amount);
-        else
-            add_log(s, "%s 被擊飛到 (%d,%d)", unit_label(g, e->unit), e->x, e->y);
+    case EV_REACT:
+        add_log(s, "%s 離開敵人身邊，被藉機攻擊", unit_label(g, e->unit));
         break;
-    case EV_HEAL:
-        add_log(s, "%s 治療 %s，回復 %d", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
+    case EV_SKILL:
+        add_log(s, "%s 使用「%s」", unit_label(g, e->unit), SKILLS[unit_skill(&g->units[e->unit], e->aux)].label);
         break;
-    case EV_AIM:
-        add_log(s, "%s 瞄準中（下一發傷害加倍）", unit_label(g, e->unit));
-        break;
-    case EV_MARK:
-        add_log(s, "%s 標記了 %s（全隊攻擊它時取得優勢）", unit_label(g, e->unit), unit_label(g, e->target));
-        break;
-    case EV_SKILL: {
-        const char *who = unit_label(g, e->unit);
-        switch (stats_of(&g->units[e->unit])->skill) {
-        case SK_COMMAND: add_log(s, "%s 號令 %s（下次攻擊門檻 −2、傷害 +2）", who, unit_label(g, e->target)); break;
-        case SK_WARCRY:  add_log(s, "%s 戰嚎（附近隊友本回合移動 +1）", who); break;
-        case SK_EXPLODE: add_log(s, "%s 引爆！周圍單位各受 %d 傷害", who, e->amount); break;
-        case SK_FRENZY:  add_log(s, "%s 狂熱（附近隊友下次攻擊傷害 +2）", who); break;
-        case SK_SPREAD:  add_log(s, "%s 散播瘟疫（附近敵人感染）", who); break;
-        case SK_DRAIN:
-            add_log(s, "%s 汲取 %s %d 點，%s 回復", who, unit_label(g, e->target), e->amount, unit_label(g, e->aux));
+    case EV_EFFECT: {
+        const char *who = unit_label(g, e->target);
+        switch ((EffectKind)e->effect) {
+        case EFF_HIT:
+            if (e->hit)
+                add_log(s, "  %s 被擊中（擲 %d／需要 %d），%d 傷害", who, e->roll, e->need, e->dmg);
+            else
+                add_log(s, "  %s 躲開了（擲 %d／需要 %d）", who, e->roll, e->need);
             break;
-        default: break;
+        case EFF_DAMAGE:
+            if (e->amount >= 999)
+                add_log(s, "  %s 淘汰", who);
+            else
+                add_log(s, "  %s 受 %d 傷害", who, e->amount);
+            break;
+        case EFF_HEAL:
+            add_log(s, "  %s 回復 %d", who, e->amount);
+            break;
+        case EFF_STATUS:
+            if (e->amount)
+                add_log(s, "  %s：%s", who, status_label((Status)e->aux));
+            break;
+        case EFF_MOVE:
+            add_log(s, "  %s 移到 (%d,%d)%s", who, e->x, e->y,
+                    g->map.tiles[e->y][e->x] == TILE_RIVER ? "，掉進河裡！" : "");
+            break;
         }
+        if (!unit_alive(&g->units[e->target]) && e->effect != EFF_MOVE && e->effect != EFF_STATUS)
+            add_log(s, "%s 陣亡", who);
         break;
     }
-    case EV_PASS:
-        add_log(s, "放棄反擊");
-        break;
     case EV_END_ACT:
         add_log(s, "%s 結束行動", unit_label(g, e->unit));
         break;
@@ -277,8 +278,11 @@ static void on_event(Session *s, const Event *e)
     for (int i = 0; i < NUM_UNITS; i++)
         alive_before[i] = unit_alive(&s->g.units[i]);
     int has_unit = e->unit >= 0 && e->unit < NUM_UNITS;
-    int ox = has_unit ? s->g.units[e->unit].x : -1, oy = has_unit ? s->g.units[e->unit].y : -1;
-    int skill = has_unit && s->g.units[e->unit].present ? stats_of(&s->g.units[e->unit])->skill : SK_NONE;
+    int who = e->type == EV_EFFECT ? e->target : e->unit; /* 特效要的「套用前的位置」 */
+    int ox = who >= 0 && who < NUM_UNITS ? s->g.units[who].x : -1, oy = who >= 0 && who < NUM_UNITS ? s->g.units[who].y : -1;
+    if (e->type == EV_SKILL && has_unit)
+        s->last_skill = unit_skill(&s->g.units[e->unit], e->aux);
+    int skill = e->type == EV_SKILL || e->type == EV_EFFECT ? s->last_skill : SK_NONE;
     apply_event(&s->g, e);
     {
         unsigned k = s->fxq_n++ % SESSION_FXQ;
@@ -302,21 +306,24 @@ static void on_event(Session *s, const Event *e)
         for (int k = 0; k < NUM_SEATS; k++)
             s->round_gain[k] = s->g.score[k] - prev_score[k];
     }
-    s->last_shot_target = (e->type == EV_ATTACK || e->type == EV_CHARGE) ? e->target : -1;
-    if (e->type == EV_ATTACK || e->type == EV_CHARGE) {
+    int is_hit = e->type == EV_ATTACK || (e->type == EV_EFFECT && e->effect == EFF_HIT);
+    s->last_shot_target = is_hit ? e->target : -1;
+    if (is_hit) { /* 擲骰面板：基本攻擊、藉機攻擊、技能的命中骰都顯示 */
         s->fx_serial++;
-        s->fx_from = e->unit;
+        s->fx_from = e->type == EV_ATTACK ? e->unit : s->last_caster;
         s->fx_to = e->target;
         s->fx_hit = e->hit;
-        s->fx_melee = e->type == EV_CHARGE || e->kind == ATK_MELEE;
-        s->fx_charge = e->type == EV_CHARGE;
+        s->fx_melee = e->type == EV_ATTACK ? e->kind == ATK_MELEE : 0;
+        s->fx_charge = 0;
         s->fx_roll = e->roll;
         s->fx_roll2 = e->roll2;
         s->fx_need = e->need;
         s->fx_dmg = e->dmg;
-        s->fx_mode = attack_mode(&s->g, e->unit, e->target, e->kind); /* 套用後算也一樣：位置與標記都沒變 */
+        s->fx_mode = e->roll2 ? (e->type == EV_ATTACK ? attack_mode(&s->g, e->unit, e->target, e->kind) : 1) : 0;
     }
-    if (e->type == EV_HEAL) {
+    if (e->type == EV_SKILL)
+        s->last_caster = e->unit;
+    if (e->type == EV_EFFECT && e->effect == EFF_HEAL) {
         s->heal_serial++;
         s->heal_target = e->target;
         s->heal_amount = e->amount;
@@ -330,7 +337,7 @@ static void on_event(Session *s, const Event *e)
         s->phase = PH_OVER;
         set_status(s, "%s", s->log[0]);
     } else if (session_my_turn(s)) {
-        set_status(s, s->g.active_unit == -1 ? "輪到你：選一名隊員" : "輪到你：移動、射擊或結束");
+        set_status(s, s->g.active_unit == -1 ? "輪到你：選一名隊員" : "輪到你：移動、攻擊、用技能或結束");
     } else {
         set_status(s, "等對手行動");
     }
@@ -505,7 +512,7 @@ void session_sync(Session *s)
 
 int session_my_turn(const Session *s)
 {
-    return s->phase == PH_PLAYING && !s->pending && !s->awaiting_sync && !s->g.over && !s->g.followup &&
+    return s->phase == PH_PLAYING && !s->pending && !s->awaiting_sync && !s->g.over && !s->g.expect &&
            s->g.turn_seat == s->seat;
 }
 
@@ -556,77 +563,11 @@ ErrCode session_melee(Session *s, int target)
                   (Cmd){.type = CMD_MELEE, .unit = u, .target = target});
 }
 
-ErrCode session_charge(Session *s, int target, int x, int y)
+ErrCode session_skill(Session *s, int slot, int x, int y)
 {
     int u = s->g.active_unit;
-    return submit(s, validate_charge(&s->g, s->seat, u, target, x, y),
-                  (Cmd){.type = CMD_CHARGE, .unit = u, .target = target, .x = x, .y = y});
-}
-
-ErrCode session_aim(Session *s)
-{
-    int u = s->g.active_unit;
-    return submit(s, validate_aim(&s->g, s->seat, u), (Cmd){.type = CMD_AIM, .unit = u});
-}
-
-ErrCode session_heal(Session *s, int target)
-{
-    int u = s->g.active_unit;
-    return submit(s, validate_heal(&s->g, s->seat, u, target),
-                  (Cmd){.type = CMD_HEAL, .unit = u, .target = target});
-}
-
-ErrCode session_mark(Session *s, int target)
-{
-    int u = s->g.active_unit;
-    return submit(s, validate_mark(&s->g, s->seat, u, target),
-                  (Cmd){.type = CMD_MARK, .unit = u, .target = target});
-}
-
-int session_charge_spot(const Session *s, int target, int *x, int *y)
-{
-    /* 目標旁邊、走得到、花費最少的格子 */
-    static const int dx[] = {1, -1, 0, 0, 0}, dy[] = {0, 0, 1, -1, 0};
-    const GameState *g = &s->g;
-    int u = g->active_unit, best = -1;
-    if (u < 0 || target < 0 || target >= NUM_UNITS)
-        return 0;
-    for (int k = 0; k < 4; k++) {
-        int tx = g->units[target].x + dx[k], ty = g->units[target].y + dy[k];
-        if (validate_charge(g, s->seat, u, target, tx, ty) != OK)
-            continue;
-        int c = (g->units[u].x == tx && g->units[u].y == ty) ? 0 : move_cost(g, u, tx, ty);
-        if (best < 0 || c < best) {
-            best = c;
-            *x = tx;
-            *y = ty;
-        }
-    }
-    return best >= 0;
-}
-
-ErrCode session_skill(Session *s, int target)
-{
-    int u = s->g.active_unit;
-    return submit(s, validate_skill(&s->g, s->seat, u, target),
-                  (Cmd){.type = CMD_SKILL, .unit = u, .target = target});
-}
-
-ErrCode session_pass(Session *s)
-{
-    if (s->phase != PH_PLAYING || s->pending || s->awaiting_sync) {
-        set_status(s, "現在不能放棄反擊");
-        return E_BAD_STATE;
-    }
-    ErrCode e = validate_pass(&s->g, s->seat);
-    if (e != OK) {
-        set_status(s, "現在不是反擊的時機");
-        return e;
-    }
-    send_cmd(s, (Cmd){.type = CMD_PASS});
-    s->pending = 1;
-    s->changed = 1;
-    return OK;
+    return submit(s, validate_skill(&s->g, s->seat, u, slot, x, y),
+                  (Cmd){.type = CMD_SKILL, .unit = u, .slot = slot, .x = x, .y = y});
 }
 
 void session_pick_faction(Session *s, Faction f)

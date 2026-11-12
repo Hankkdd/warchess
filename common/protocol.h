@@ -13,7 +13,7 @@
 
 #include "game.h"
 
-#define PROTO_MAX_LINE 1024 /* 8 + 8 名隊員的快照要放得下 */
+#define PROTO_MAX_LINE 2048 /* 8 + 8 名隊員（含狀態與冷卻）的快照要放得下 */
 #define PROTO_MAX_ARGS 48 /* SNAPSHOT 有 18 + 最多 NUM_UNITS 個欄位 */
 #define PROTO_MAX_NAME 16 /* 暱稱：英數字，1–15 字 */
 
@@ -51,13 +51,8 @@ typedef enum {
     CMD_MOVE,
     CMD_SHOOT,
     CMD_MELEE,
-    CMD_CHARGE,
-    CMD_AIM,
-    CMD_HEAL,
-    CMD_MARK,
-    CMD_SKILL,        /* 其他陣營的主動技能：unit target（沒有對象給 -1） */
+    CMD_SKILL, /* unit slot x y：用第 slot 個技能，目標格 (x,y) */
     CMD_END_ACTIVATION,
-    CMD_PASS,         /* 放棄這次反擊 */
     CMD_PICK_FACTION, /* 房間等待時選陣營 */
     CMD_SYNC,
     CMD_LEAVE,
@@ -73,8 +68,9 @@ typedef struct {
     char token[PROTO_TOKEN_LEN]; /* RECONNECT */
     int room_id;               /* JOIN_ROOM */
     int unit;                  /* 對局指令都有：做動作的隊員 */
-    int x, y;                  /* MOVE / CHARGE 的目的地 */
-    int target;                /* SHOOT / MELEE / CHARGE / HEAL / MARK / SKILL */
+    int x, y;                  /* MOVE 的目的地、SKILL 的目標格 */
+    int target;                /* SHOOT / MELEE */
+    int slot;                  /* SKILL：第幾個技能（0/1） */
     int faction;               /* PICK_FACTION */
     int mode;                  /* PICK_MODE */
 } Cmd;

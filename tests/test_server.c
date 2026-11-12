@@ -254,7 +254,7 @@ static void test_lobby_and_turns(void)
     CHECK(tc_expect(&b, "EV_MOVE 3 0 2 3", line));
 
     tc_send(&a, "SYNC");
-    CHECK(tc_expect(&a, "SNAPSHOT 3 1 1 1 -1 0", NULL)); /* 換席位 1 */
+    CHECK(tc_expect(&a, "SNAPSHOT 3 1 1 0 0 1 0", NULL)); /* 劍士還在啟動中：還能走 1、還沒動作 */
     CHECK(tc_expect(&a, "TIMER 3 ", NULL));
     tc_close(&a);
     tc_close(&b);
@@ -375,7 +375,7 @@ static void test_reconnect(void)
     CHECK(tc_expect(&b3, "WELCOME ", NULL));
     CHECK(tc_expect(&b3, "ROOM_JOINED ", NULL));
     CHECK(tc_expect(&b3, "PLAYER_JOINED Gina", NULL));
-    CHECK(tc_expect(&b3, "SNAPSHOT 1 1 1 0 0 2", NULL)); /* 局面還在：0 號啟動中、2 點 */
+    CHECK(tc_expect(&b3, "SNAPSHOT 1 1 1 0 0 3 0", NULL)); /* 局面還在：0 號啟動中、還能走 3 */
     CHECK(tc_expect(&b3, "TIMER 3 ", NULL));
     CHECK(tc_expect(&a, "PLAYER_BACK Hal", NULL));
     tc_close(&a);

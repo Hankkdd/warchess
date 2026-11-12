@@ -219,14 +219,19 @@ static int button(const char *label, Rectangle r, int enabled)
 
 typedef enum {
     MODE_MOVE = 0,
-    MODE_SHOOT,
-    MODE_MELEE,
-    MODE_SKILL,
+    MODE_ATTACK, /* 基本攻擊（射擊或近戰，看兵種） */
+    MODE_SKILL1, /* 第一個技能 */
+    MODE_SKILL2, /* 第二個技能 */
 } ActMode;
 
 static ActMode mode = MODE_MOVE;
 static int pick_pending = -1; /* 點一次只是選取（看單位卡），再點一次（或按空白鍵）才啟動 */
 static int mode_unit = -1; /* 換人啟動時把模式重設成移動 */
+
+static int mode_slot(void)
+{
+    return mode == MODE_SKILL1 ? 0 : mode == MODE_SKILL2 ? 1 : -1;
+}
 
 /* 命中機率（百分比），已算進優勢劣勢；擲 1 一定沒中、擲 20 一定命中 */
 static int hit_chance(const GameState *g, int a, int t, AttackKind kind)
@@ -259,47 +264,27 @@ static int is_target_hint(Session *s, int who, Color *col, int *chance)
     *chance = -1;
     if (!session_can_act(s) || who < 0)
         return 0;
-    switch (mode) {
-    case MODE_SHOOT:
-        if (validate_shoot(g, me, act, who) != OK)
+    const Unit *a = &g->units[act];
+    if (mode == MODE_ATTACK) {
+        AttackKind k = stats_of(a)->range > 0 ? ATK_SHOOT : ATK_MELEE;
+        if ((k == ATK_SHOOT ? validate_shoot(g, me, act, who) : validate_melee(g, me, act, who)) != OK)
             return 0;
         *col = SHOOT_HINT;
-        *chance = hit_chance(g, act, who, ATK_SHOOT);
+        *chance = hit_chance(g, act, who, k);
         return 1;
-    case MODE_MELEE:
-        if (validate_melee(g, me, act, who) != OK)
-            return 0;
-        *col = SHOOT_HINT;
-        *chance = hit_chance(g, act, who, ATK_MELEE);
-        return 1;
-    case MODE_SKILL:
-        switch (stats_of(&g->units[act])->skill) {
-        case SK_CHARGE: {
-            int x, y;
-            if (!session_charge_spot(s, who, &x, &y))
-                return 0;
-            *col = (Color){255, 140, 40, 255};
-            *chance = hit_chance(g, act, who, ATK_MELEE);
-            return 1;
-        }
-        case SK_HEAL:
-            *col = HEAL_HINT;
-            return validate_heal(g, me, act, who) == OK;
-        case SK_MARK:
-            *col = MARK_HINT;
-            return validate_mark(g, me, act, who) == OK;
-        case SK_COMMAND: /* 對隊友 */
-            *col = HEAL_HINT;
-            return validate_skill(g, me, act, who) == OK;
-        case SK_DRAIN:
-            *col = (Color){190, 120, 255, 255};
-            return validate_skill(g, me, act, who) == OK;
-        default:
-            return 0;
-        }
-    default:
-        return 0;
     }
+    int slot = mode_slot();
+    if (slot < 0)
+        return 0;
+    const SkillInfo *sk = &SKILLS[unit_skill(a, slot)];
+    if (sk->target != TGT_ENEMY && sk->target != TGT_ALLY)
+        return 0; /* 選格子的技能看範圍預覽，不框單位 */
+    if (validate_skill(g, me, act, slot, g->units[who].x, g->units[who].y) != OK)
+        return 0;
+    *col = sk->target == TGT_ALLY ? HEAL_HINT : (Color){255, 140, 40, 255};
+    if (sk->target == TGT_ENEMY && unit_skill(a, slot) != SK_MARK && unit_skill(a, slot) != SK_CHAIN)
+        *chance = hit_chance(g, act, who, sk->range == 1 ? ATK_MELEE : ATK_SHOOT);
+    return 1;
 }
 
 /* ---- 3D 棋盤 ----
@@ -598,7 +583,7 @@ static void draw_unit3d(Session *s, int i, int flash)
     default:
         break;
     }
-    if (u->marked) /* 被標記：頭上的黃色準星環 */
+    if (u->st[ST_MARK]) /* 被標記：頭上的黃色準星環 */
         DrawCircle3D((Vector3){head.x, head.y + 0.35f, head.z}, 0.16f, (Vector3){1, 0, 0}, 90, MARK_HINT);
     rlPopMatrix();
 }
@@ -666,7 +651,7 @@ static void compute_threat(const GameState *g, int u)
 {
     const Unit *me = &g->units[u];
     const UnitStats *st = stats_of(me);
-    int budget = st->move + me->move_bonus;
+    int budget = move_budget(g, u);
     int dist[MAP_H][MAP_W];
     for (int y = 0; y < MAP_H; y++)
         for (int x = 0; x < MAP_W; x++) {
@@ -722,7 +707,7 @@ static int threat_target(Session *s)
     int who = unit_at(g, hover_x, hover_y);
     if (who < 0 || seat_of_unit(who) == s->seat)
         return -1;
-    if (session_can_act(s) && (mode == MODE_SHOOT || mode == MODE_MELEE || mode == MODE_SKILL))
+    if (session_can_act(s) && mode != MODE_MOVE)
         return -1; /* 正在選攻擊或技能的目標：顯示命中率就好 */
     return who;
 }
@@ -753,7 +738,7 @@ static void draw_hints3d(Session *s)
         }
     /* 攻擊範圍：啟動中的隊員一直畫出來（淡），選射擊或近戰時更明顯。
      * 移動模式下指著走得到的格子時，改從那一格算，走之前就知道過去能打到哪 */
-    if (act >= 0) {
+    if (act >= 0 && (mode == MODE_MOVE || mode == MODE_ATTACK)) {
         const UnitStats *st = stats_of(&g->units[act]);
         int reach = st->range > 0 ? st->range : 1;
         int ox = g->units[act].x, oy = g->units[act].y;
@@ -761,7 +746,7 @@ static void draw_hints3d(Session *s)
             ox = hover_x;
             oy = hover_y;
         }
-        int strong = mode == MODE_SHOOT || mode == MODE_MELEE || ox != g->units[act].x || oy != g->units[act].y;
+        int strong = mode == MODE_ATTACK || ox != g->units[act].x || oy != g->units[act].y;
         for (int y = 0; y < MAP_H; y++)
             for (int x = 0; x < MAP_W; x++)
                 if ((x != ox || y != oy) && distance(ox, oy, x, y) <= reach) {
@@ -771,6 +756,39 @@ static void draw_hints3d(Session *s)
                         DrawCube(c, 0.92f, 0.015f, 0.92f, Fade((Color){255, 80, 70, 255}, 0.14f));
                     DrawCubeWires(c, 0.9f, 0.015f, 0.9f, Fade((Color){255, 90, 80, 255}, strong ? 0.75f : 0.35f));
                 }
+    }
+    /* 技能：射程畫淡紫框；滑鼠指著（或對自己施放的技能）合法的目標時，作用範圍整片標出來 */
+    if (act >= 0 && mode_slot() >= 0) {
+        int slot = mode_slot();
+        const Unit *a = &g->units[act];
+        const SkillInfo *sk = &SKILLS[unit_skill(a, slot)];
+        Color sc = sk->affects == 2 ? (Color){90, 230, 120, 255} : (Color){200, 120, 255, 255};
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++) {
+                if (sk->range <= 0 || distance(a->x, a->y, x, y) > sk->range || (x == a->x && y == a->y))
+                    continue;
+                if (sk->target == TGT_LINE && x != a->x && y != a->y)
+                    continue; /* 直線技能只能往上下左右射 */
+                int ok = validate_skill(g, s->seat, act, slot, x, y) == OK; /* 能點的格子框線比較亮 */
+                DrawCubeWires((Vector3){x + 0.5f, tile_top(g, x, y) + 0.02f, y + 0.5f}, 0.9f, 0.015f, 0.9f,
+                              Fade(sc, ok ? 0.7f : 0.25f));
+            }
+        int tx = hover_x, ty = hover_y;
+        if (sk->target == TGT_SELF) {
+            tx = a->x;
+            ty = a->y;
+        }
+        if (tx >= 0 && validate_skill(g, s->seat, act, slot, tx, ty) == OK) {
+            unsigned char mark[MAP_H][MAP_W];
+            skill_tiles(g, act, slot, tx, ty, mark);
+            for (int y = 0; y < MAP_H; y++)
+                for (int x = 0; x < MAP_W; x++)
+                    if (mark[y][x]) {
+                        Vector3 c = {x + 0.5f, tile_top(g, x, y) + 0.025f, y + 0.5f};
+                        DrawCube(c, 0.92f, 0.015f, 0.92f, Fade(sc, 0.35f));
+                        DrawCubeWires(c, 0.92f, 0.015f, 0.92f, sc);
+                    }
+        }
     }
     /* 威脅範圍：指著敵人時，它走得到的格子淡紅、打得到的格子紅框 */
     int tt = threat_target(s);
@@ -952,16 +970,18 @@ static void play_event_fx(Session *s)
                 sfx_play(SFX_STEP);
             burst(tile_center(g, ox, oy), 6, (Color){200, 185, 150, 255}, 0.6f, 0.4f, 0.4f, 0.05f, 1.5f, 0);
             break;
-        case EV_ATTACK:
-        case EV_CHARGE: {
-            int melee = e->type == EV_CHARGE || e->kind == ATK_MELEE;
+        case EV_REACT:
+            add_float(e->unit, "藉機攻擊！", (Color){255, 170, 90, 255}, GetTime());
+            break;
+        case EV_ATTACK: {
+            int melee = e->kind == ATK_MELEE;
             later = DICE_ROLL_SEC;
             if (!quiet) {
                 sfx_play(melee ? SFX_SWING : SFX_SHOOT);
                 sfx_play(SFX_DICE);
                 sfx_play_later(e->hit ? SFX_HIT : SFX_MISS, later);
             }
-            lunge_t0[e->unit] = GetTime() + (e->type == EV_CHARGE ? 0.15 : 0);
+            lunge_t0[e->unit] = GetTime();
             lunge_to[e->unit] = e->target;
             if (e->hit)
                 recoil_t0[e->target] = GetTime() + later;
@@ -974,119 +994,86 @@ static void play_event_fx(Session *s)
             } else {
                 burst(t, 5, (Color){200, 200, 200, 255}, 1.2f, 0.5f, 0.35f, 0.04f, 2, later);
             }
-            if (e->splash >= 0)
-                burst(Vector3Add(unit_center(g, e->splash), up), 8, (Color){255, 150, 60, 255}, 1, 1, 0.45f, 0.05f, 4, later);
-            break;
-        }
-        case EV_HEAL: {
-            if (!quiet)
-                sfx_play(SFX_HEAL);
-            Vector3 t = unit_center(g, e->target);
-            beam(Vector3Add(unit_center(g, e->unit), up), Vector3Add(t, up), (Color){120, 255, 150, 255}, 0.6f, 0);
-            ring(t, 0.2f, 0.7f, (Color){120, 255, 150, 255}, 0.7f, 0.1f);
-            burst(t, 22, (Color){120, 255, 150, 255}, 0.35f, 0.3f, 1.1f, 0.06f, -1.2f, 0.1f);
-            break;
-        }
-        case EV_AIM: {
-            if (!quiet)
-                sfx_play(SFX_BUFF);
-            Vector3 c = unit_center(g, e->unit);
-            ring(c, 1.1f, 0.25f, (Color){255, 230, 90, 255}, 0.5f, 0);
-            ring(c, 1.4f, 0.25f, (Color){255, 230, 90, 255}, 0.6f, 0.1f);
-            break;
-        }
-        case EV_MARK: {
-            if (!quiet)
-                sfx_play(SFX_BUFF);
-            Vector3 t = unit_center(g, e->target);
-            beam(Vector3Add(unit_center(g, e->unit), up), Vector3Add(t, up), (Color){255, 150, 50, 255}, 0.5f, 0);
-            ring(t, 1.2f, 0.35f, (Color){255, 150, 50, 255}, 0.5f, 0.1f);
             break;
         }
         case EV_SKILL: {
-            Vector3 c = unit_center(g, e->unit);
-            switch (skill) {
-            case SK_COMMAND: {
-                if (!quiet)
-                    sfx_play(SFX_BUFF);
-                Vector3 t = unit_center(g, e->target);
-                beam(Vector3Add(c, up), Vector3Add(t, up), (Color){255, 210, 80, 255}, 0.5f, 0);
-                burst(t, 16, (Color){255, 210, 80, 255}, 0.4f, 0.6f, 0.9f, 0.05f, -0.8f, 0.15f);
+            /* 施放：施放者身上一圈光，範圍技能在目標格放一圈 */
+            Color sc = SKILLS[skill].affects == 2 ? (Color){120, 255, 150, 255} : (Color){200, 130, 255, 255};
+            if (skill == SK_FIRE_ARROW || skill == SK_BLAST || skill == SK_FIREBALL)
+                sc = (Color){255, 140, 40, 255};
+            if (skill == SK_MIASMA || skill == SK_VOMIT || skill == SK_POISON_RAIN)
+                sc = (Color){130, 220, 70, 255};
+            if (skill == SK_FROST)
+                sc = (Color){150, 210, 255, 255};
+            ring(unit_center(g, e->unit), 0.2f, 0.7f, sc, 0.5f, 0);
+            if (SKILLS[skill].area != AREA_ONE && SKILLS[skill].target == TGT_TILE) {
+                Vector3 c = tile_center(g, e->x, e->y);
+                ring(c, 0.2f, 1.6f, sc, 0.6f, 0.1f);
+                burst(Vector3Add(c, (Vector3){0, 0.3f, 0}), 30, sc, 1.6f, 1.6f, 0.7f, 0.08f, 3, 0.1f);
+            }
+            if (skill == SK_WARCRY || skill == SK_TAUNT || skill == SK_QUAKE || skill == SK_EXPLODE)
+                ring(unit_center(g, e->unit), 0.2f, 2.5f, sc, 0.7f, 0);
+            if (skill == SK_EXPLODE)
+                shake(0.2f, 0);
+            if (!quiet) {
+                SfxId snd = SKILLS[skill].affects == 2 ? SFX_HEAL
+                            : skill == SK_EXPLODE || skill == SK_BLAST || skill == SK_FIREBALL ? SFX_BOOM
+                            : skill == SK_MIASMA || skill == SK_VOMIT || skill == SK_POISON_RAIN ? SFX_PLAGUE
+                            : skill == SK_WARCRY || skill == SK_TAUNT || skill == SK_QUAKE ? SFX_SHOUT
+                                                                                            : SFX_BUFF;
+                sfx_play(snd);
+            }
+            break;
+        }
+        case EV_EFFECT: {
+            Vector3 t = Vector3Add(unit_center(g, e->target), up);
+            switch ((EffectKind)e->effect) {
+            case EFF_HIT:
+                later = DICE_ROLL_SEC;
+                if (!quiet) {
+                    sfx_play(SFX_DICE);
+                    sfx_play_later(e->hit ? SFX_HIT : SFX_MISS, later);
+                }
+                if (e->hit) {
+                    recoil_t0[e->target] = GetTime() + later;
+                    burst(t, 14 + e->dmg * 2, (Color){255, 110, 50, 255}, 1.6f, 1.4f, 0.55f, 0.07f, 4, later);
+                } else {
+                    burst(t, 5, (Color){200, 200, 200, 255}, 1.2f, 0.5f, 0.35f, 0.04f, 2, later);
+                }
+                break;
+            case EFF_DAMAGE: {
+                char dm[16];
+                snprintf(dm, sizeof(dm), e->amount >= 999 ? "淘汰！" : "-%d", e->amount);
+                add_float(e->target, dm, (Color){255, 80, 70, 255}, GetTime() + 0.15);
+                recoil_t0[e->target] = GetTime() + 0.15;
+                burst(t, 10 + (e->amount > 20 ? 20 : e->amount), (Color){255, 120, 60, 255}, 1.2f, 1.2f, 0.5f, 0.07f, 4, 0.15);
                 break;
             }
-            case SK_WARCRY:
-            case SK_FRENZY: {
-                if (!quiet)
-                    sfx_play(SFX_SHOUT);
-                Color col = skill == SK_WARCRY ? (Color){255, 90, 60, 255} : (Color){230, 80, 200, 255};
-                ring(c, 0.2f, 2.5f, col, 0.7f, 0);
-                ring(c, 0.2f, 2.5f, col, 0.7f, 0.15f);
-                int seat = seat_of_unit(e->unit);
-                for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++)
-                    if (unit_alive(&g->units[i]) &&
-                        distance(g->units[i].x, g->units[i].y, g->units[e->unit].x, g->units[e->unit].y) <= 2)
-                        burst(unit_center(g, i), 8, col, 0.3f, 0.8f, 0.8f, 0.05f, -0.5f, 0.2f);
+            case EFF_HEAL:
+                if (s->last_caster >= 0 && s->last_caster != e->target) /* 浮字由 heal_serial 負責 */
+                    beam(Vector3Add(unit_center(g, s->last_caster), up), t, (Color){120, 255, 150, 255}, 0.6f, 0);
+                ring(unit_center(g, e->target), 0.2f, 0.7f, (Color){120, 255, 150, 255}, 0.7f, 0);
+                burst(unit_center(g, e->target), 18, (Color){120, 255, 150, 255}, 0.35f, 0.3f, 1.0f, 0.06f, -1.2f, 0);
                 break;
-            }
-            case SK_EXPLODE: {
-                if (!quiet)
-                    sfx_play(SFX_BOOM);
-                Vector3 p = Vector3Add(tile_center(g, ox, oy), (Vector3){0, 0.3f, 0});
-                burst(p, 70, (Color){255, 140, 40, 255}, 3.0f, 2.5f, 0.8f, 0.1f, 5, 0);
-                burst(p, 30, (Color){255, 230, 120, 255}, 1.8f, 3.0f, 0.5f, 0.08f, 4, 0);
-                burst(p, 25, (Color){70, 65, 60, 255}, 0.8f, 1.0f, 1.4f, 0.14f, -0.6f, 0.1f);
-                ring(tile_center(g, ox, oy), 0.2f, 1.6f, (Color){255, 160, 60, 255}, 0.5f, 0);
+            case EFF_STATUS:
+                if (e->amount) {
+                    add_float(e->target, status_label((Status)e->aux), (Color){255, 220, 120, 255}, GetTime() + 0.25);
+                    ring(unit_center(g, e->target), 0.15f, 0.6f, (Color){255, 220, 120, 255}, 0.5f, 0.2f);
+                }
                 break;
-            }
-            case SK_SPREAD: {
-                if (!quiet)
-                    sfx_play(SFX_PLAGUE);
-                ring(c, 0.2f, 2.5f, (Color){130, 230, 80, 255}, 0.9f, 0);
-                for (int k = 0; k < 40; k++) {
-                    float a = frand(0, 2 * PI), r = frand(0.3f, 2.3f);
-                    Vector3 p = {c.x + cosf(a) * r, c.y + 0.2f, c.z + sinf(a) * r};
-                    burst(p, 1, (Color){120, 210, 70, 255}, 0.1f, 0.2f, 1.4f, 0.12f, -0.2f, frand(0, 0.4f));
+            case EFF_MOVE:
+                burst(tile_center(g, ox, oy), 10, (Color){220, 205, 170, 255}, 1.0f, 0.8f, 0.5f, 0.06f, 3, 0);
+                if (g->map.tiles[e->y][e->x] == TILE_RIVER) {
+                    burst(tile_center(g, e->x, e->y), 30, (Color){120, 180, 255, 255}, 1.2f, 2.2f, 0.8f, 0.08f, 5, 0.2);
+                    shake(0.2f, 0.2);
                 }
                 break;
             }
-            case SK_DRAIN: {
-                if (!quiet)
-                    sfx_play(SFX_PLAGUE);
-                Vector3 t = unit_center(g, e->target);
-                Vector3 h = e->aux >= 0 ? unit_center(g, e->aux) : c;
-                beam(Vector3Add(t, up), Vector3Add(h, up), (Color){190, 90, 255, 255}, 0.8f, 0);
-                burst(Vector3Add(t, up), 14, (Color){190, 90, 255, 255}, 1, 1, 0.5f, 0.06f, 3, 0);
-                burst(h, 14, (Color){120, 255, 150, 255}, 0.3f, 0.3f, 0.9f, 0.05f, -1, 0.5f);
-                break;
-            }
-            default:
-                break;
-            }
             break;
         }
-        case EV_KNOCK: {
-            later = DICE_ROLL_SEC;
-            double t0 = GetTime() + later;
-            Vector3 v = Vector3Add(unit_center(g, e->unit), up);
-            shake(e->aux == KNOCK_DROWN ? 0.22f : 0.12f, later);
-            if (e->aux == KNOCK_DROWN) {
-                add_float(e->unit, "掉進河裡！", (Color){120, 190, 255, 255}, t0 + 0.1);
-                burst(tile_center(g, e->x, e->y), 30, (Color){120, 180, 255, 255}, 1.2f, 2.2f, 0.8f, 0.08f, 5, later);
-                ring(tile_center(g, e->x, e->y), 0.1f, 1.0f, (Color){160, 210, 255, 255}, 0.6f, later);
-            } else if (e->aux == KNOCK_UNIT) {
-                add_float(e->unit, "撞人！", (Color){255, 220, 60, 255}, t0 + 0.1);
-                burst(v, 18, (Color){255, 220, 120, 255}, 1.4f, 1.4f, 0.5f, 0.07f, 4, later);
-            } else if (e->aux == KNOCK_WALL) {
-                add_float(e->unit, "撞牆！", (Color){255, 220, 60, 255}, t0 + 0.1);
-                burst(v, 14, (Color){180, 170, 160, 255}, 1.2f, 1.0f, 0.5f, 0.07f, 4, later);
-            } else {
-                add_float(e->unit, "擊退！", (Color){255, 220, 60, 255}, t0 + 0.1);
-                burst(tile_center(g, ox, oy), 12, (Color){220, 205, 170, 255}, 1.0f, 0.8f, 0.5f, 0.06f, 3, later);
-            }
-            if (!quiet)
-                sfx_play_later(e->aux == KNOCK_DROWN ? SFX_BOOM : SFX_HIT, later + 0.05);
+        case EV_END_ACT:
+        case EV_TIMEOUT:
             break;
-        }
         case EV_ROUND:
             if (!quiet)
                 sfx_play(SFX_ROUND);
@@ -1108,7 +1095,7 @@ static void play_event_fx(Session *s)
     }
 }
 
-/* 持續的狀態特效：感染冒綠泡、被標記頭上有準星、下次攻擊強化腳下有金環 */
+/* 持續的狀態特效：中毒冒綠泡、著火冒火星、被標記頭上有準星、強化腳下有金環、倒地腳下灰圈 */
 static void draw_status3d(const GameState *g)
 {
     float t = (float)GetTime();
@@ -1117,14 +1104,28 @@ static void draw_status3d(const GameState *g)
         if (!unit_alive(u))
             continue;
         Vector3 b = unit_base(g, i);
-        if (u->infected)
+        if (u->st[ST_BURN])
+            for (int k = 0; k < 4; k++) {
+                float ph = fmodf(t * 1.2f + k / 4.0f, 1);
+                float a = k * 1.6f + t * 2;
+                Vector3 p = {b.x + 0.18f * cosf(a), b.y + 0.1f + ph * 0.7f, b.z + 0.18f * sinf(a)};
+                DrawCube(p, 0.05f, 0.05f, 0.05f, Fade((Color){255, 140, 40, 255}, 1 - ph));
+            }
+        if (u->st[ST_PRONE])
+            DrawCircle3D((Vector3){b.x, b.y + 0.03f, b.z}, 0.42f, (Vector3){1, 0, 0}, 90, (Color){170, 170, 170, 255});
+        if (u->st[ST_WALL] || u->st[ST_GUARD]) {
+            Color c = u->st[ST_WALL] ? (Color){120, 180, 255, 255} : (Color){255, 120, 90, 255};
+            DrawCircle3D((Vector3){b.x, b.y + 0.05f, b.z}, 0.46f, (Vector3){1, 0, 0}, 90, c);
+            DrawCircle3D((Vector3){b.x, b.y + 0.06f, b.z}, 0.43f, (Vector3){1, 0, 0}, 90, c);
+        }
+        if (u->st[ST_POISON])
             for (int k = 0; k < 3; k++) {
                 float ph = fmodf(t * 0.6f + k / 3.0f, 1);
                 float a = k * 2.1f + t;
                 Vector3 p = {b.x + 0.22f * cosf(a), b.y + 0.15f + ph * 0.8f, b.z + 0.22f * sinf(a)};
                 DrawSphere(p, 0.035f + 0.02f * (1 - ph), Fade((Color){120, 230, 80, 255}, 1 - ph));
             }
-        if (u->marked) {
+        if (u->st[ST_MARK]) {
             float h = b.y + 0.95f * UNIT_SCALE + 0.15f;
             Vector3 c = {b.x, h, b.z};
             DrawCircle3D(c, 0.22f, (Vector3){1, 0, 0}, 90, (Color){255, 150, 50, 255});
@@ -1135,7 +1136,7 @@ static void draw_status3d(const GameState *g)
                 DrawLine3D(p0, p1, (Color){255, 150, 50, 255});
             }
         }
-        if (u->buff_need || u->buff_dmg) {
+        if (u->st[ST_BUFF] || u->st[ST_RALLY]) {
             float pulse = 0.36f + 0.04f * sinf(t * 5);
             DrawCircle3D((Vector3){b.x, b.y + 0.03f, b.z}, pulse, (Vector3){1, 0, 0}, 90, (Color){255, 210, 80, 255});
             DrawCircle3D((Vector3){b.x, b.y + 0.04f, b.z}, pulse - 0.04f, (Vector3){1, 0, 0}, 90, (Color){255, 210, 80, 255});
@@ -1283,7 +1284,7 @@ static void draw_overlay2d(Session *s)
         if (is_target_hint(s, i, &hc, &chance) && chance >= 0) {
             /* 命中率加上傷害範圍，例如「命中72% 5~9」 */
             const UnitStats *ast = stats_of(&g->units[g->active_unit]);
-            Dice d = mode == MODE_SHOOT ? ast->shoot_dmg : ast->melee_dmg;
+            Dice d = ast->dmg;
             char pct[40];
             snprintf(pct, sizeof(pct), "命中%d%% %d~%d", chance, d.n + d.bonus, d.n * d.sides + d.bonus);
             float pw = text_w(pct, 18);
@@ -1675,7 +1676,7 @@ static void dice_range(Dice d, char *out, size_t sz)
     snprintf(out, sz, "%d~%d", d.n + d.bonus, d.n * d.sides + d.bonus);
 }
 
-#define CARD_H 262
+#define CARD_H 336
 
 /* 單位卡：名稱與血條 → 四格數值 → 射擊／近戰 → 能力 → 目前狀態 → 陣營特性 */
 static void draw_unit_card(Session *s, int i, float x, float y, float w)
@@ -1732,7 +1733,7 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
     /* 基本攻擊：命中加值（d20 + 加值 ≥ 目標 AC）、傷害範圍 */
     char rng[16];
     if (st->range > 0) {
-        dice_range(st->shoot_dmg, rng, sizeof(rng));
+        dice_range(st->dmg, rng, sizeof(rng));
         text("射擊", x, y, 16, LABEL);
         snprintf(buf, sizeof(buf), "命中 +%d  傷害 %s", st->atk, rng);
         text(buf, x + 40, y, 16, TEXT);
@@ -1740,7 +1741,7 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
         snprintf(buf, sizeof(buf), "超過射程一半（%d 格以上）或目標在掩體裡：劣勢", st->range / 2 + 1);
         text(buf, x + 40, y, 14, DIM);
     } else {
-        dice_range(st->melee_dmg, rng, sizeof(rng));
+        dice_range(st->dmg, rng, sizeof(rng));
         text("近戰", x, y, 16, LABEL);
         snprintf(buf, sizeof(buf), "命中 +%d  傷害 %s", st->atk, rng);
         text(buf, x + 40, y, 16, TEXT);
@@ -1749,33 +1750,43 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
     }
     y += 26;
 
-    /* 能力：UNIT_DESC 的格式是「名稱（種類）：說明」，拆開來畫成標籤＋說明 */
-    const char *desc = UNIT_DESC[u->type];
-    const char *lp = strstr(desc, "（"), *rp = lp ? strstr(lp, "）") : NULL, *colon = rp ? strstr(rp, "：") : NULL;
-    if (lp && rp && colon && lp > desc) {
-        char nm[48], kind[64];
-        snprintf(nm, sizeof(nm), "%.*s", (int)(lp - desc), desc);
-        snprintf(kind, sizeof(kind), "%.*s", (int)(rp - lp - strlen("（")), lp + strlen("（"));
-        int passive = strstr(kind, "被動") != NULL;
-        float cw = chip(nm, x, y, 16, passive ? (Color){70, 80, 110, 255} : (Color){150, 110, 30, 255}, WHITE);
-        text(kind, x + cw + 8, y + 3, 14, LABEL);
-        y += 26;
-        y += draw_wrapped(colon + strlen("："), x, y, w, 15, (Color){255, 225, 150, 255});
-    } else {
-        y += draw_wrapped(desc, x, y, w, 15, (Color){210, 210, 210, 255});
+    /* 定位一句話，接著兩個技能（名稱標籤＋冷卻＋說明） */
+    y += draw_wrapped(UNIT_DESC[u->type], x, y, w, 14, (Color){210, 210, 210, 255});
+    y += 4;
+    for (int k = 0; k < SKILL_SLOTS; k++) {
+        SkillId id = unit_skill(u, k);
+        if (id == SK_NONE)
+            continue;
+        float cw = chip(SKILLS[id].label, x, y, 15, u->cd[k] ? (Color){70, 74, 86, 255} : (Color){150, 110, 30, 255}, WHITE);
+        char cdtxt[64];
+        if (u->cd[k])
+            snprintf(cdtxt, sizeof(cdtxt), "冷卻中，還要 %d 回合", u->cd[k]);
+        else
+            snprintf(cdtxt, sizeof(cdtxt), "可用（用完冷卻 %d 回合）", SKILLS[id].cooldown);
+        text(cdtxt, x + cw + 8, y + 3, 13, LABEL);
+        y += 24;
+        y += draw_wrapped(SKILLS[id].desc, x, y, w, 14, (Color){255, 225, 150, 255});
+        y += 2;
     }
-    y += 6;
+    y += 4;
 
     /* 目前狀態 */
     float cx = x;
     if (!unit_alive(u))
         cx += chip("陣亡", cx, y, 14, (Color){90, 90, 90, 255}, WHITE) + 6;
-    if (u->infected)
-        cx += chip("感染：受到傷害 +2", cx, y, 14, (Color){60, 130, 60, 255}, WHITE) + 6;
-    if (u->marked)
-        cx += chip("被標記", cx, y, 14, (Color){170, 90, 30, 255}, WHITE) + 6;
-    if (u->buff_need || u->buff_dmg)
-        cx += chip("下次攻擊強化", cx, y, 14, (Color){150, 110, 30, 255}, WHITE) + 6;
+    for (int k = 0; k < ST_COUNT; k++) {
+        if (!u->st[k] || cx > x + w - 60)
+            continue;
+        char sl[32];
+        if (k == ST_BURN || k == ST_POISON || k == ST_SLOW)
+            snprintf(sl, sizeof(sl), "%s %d", status_label((Status)k), u->st[k]);
+        else
+            snprintf(sl, sizeof(sl), "%s", status_label((Status)k));
+        Color bc = k == ST_POISON ? (Color){60, 130, 60, 255} : k == ST_BURN ? (Color){170, 80, 30, 255}
+                   : k == ST_WALL || k == ST_GUARD || k == ST_BUFF || k == ST_RALLY ? (Color){60, 90, 150, 255}
+                                                                                   : (Color){120, 70, 70, 255};
+        cx += chip(sl, cx, y, 14, bc, WHITE) + 6;
+    }
     if (u->done && unit_alive(u))
         cx += chip("已行動", cx, y, 14, (Color){70, 74, 86, 255}, TEXT) + 6;
     if (cx > x)
@@ -1833,11 +1844,15 @@ static void draw_panel(Session *s)
                 DrawRectangle((int)rx, (int)y + 5, 8, 8, alive ? SEAT_COLOR[seat] : (Color){80, 80, 80, 255});
                 text(buf, rx + 12, y, 15, !alive ? (Color){95, 98, 108, 255} : u->done ? DIM : TEXT);
                 float tx = rx + 12 + text_w(buf, 15) + 4;
-                if (alive && u->infected) {
-                    text("感", tx, y, 14, (Color){110, 220, 110, 255});
-                    tx += text_w("感", 14) + 2;
+                if (alive && u->st[ST_POISON]) {
+                    text("毒", tx, y, 14, (Color){110, 220, 110, 255});
+                    tx += text_w("毒", 14) + 2;
                 }
-                if (alive && u->marked)
+                if (alive && u->st[ST_BURN]) {
+                    text("火", tx, y, 14, (Color){255, 150, 60, 255});
+                    tx += text_w("火", 14) + 2;
+                }
+                if (alive && u->st[ST_MARK])
                     text("標", tx, y, 14, (Color){255, 160, 60, 255});
                 if (++col == 2) {
                     col = 0;
@@ -1865,9 +1880,9 @@ static void draw_panel(Session *s)
         }
         y += CARD_H + 2;
         if (g->active_unit >= 0) {
-            snprintf(buf, sizeof(buf), "啟動中：%s%d %s，剩 %d 點%s", unit_glyph(g->units[g->active_unit].type),
-                     g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->ap,
-                     g->aimed ? "，已瞄準" : "");
+            snprintf(buf, sizeof(buf), "啟動中：%s%d %s，還能走 %d，%s", unit_glyph(g->units[g->active_unit].type),
+                     g->active_unit, UNIT_STATS[g->units[g->active_unit].type].label, g->move_left,
+                     g->acted ? "動作用掉了" : "還有一個動作");
             text(buf, x, y, 17, (Color){255, 220, 80, 255});
             y += 22;
         } else if (pick_pending >= 0) {
@@ -1996,43 +2011,28 @@ static int action_available(Session *s, ActMode m)
     int me = g->active_unit, seat = s->seat;
     if (!session_can_act(s))
         return 0;
-    static const int dx[] = {1, -1, 0, 0}, dy[] = {0, 0, 1, -1};
     const Unit *u = &g->units[me];
     switch (m) {
-    case MODE_MOVE: /* 只看四個鄰格就夠判斷「走得動」 */
-        for (int k = 0; k < 4; k++)
-            if (validate_move(g, seat, me, u->x + dx[k], u->y + dy[k]) == OK)
-                return 1;
-        return 0;
-    case MODE_SHOOT:
-    case MODE_MELEE:
-        for (int t = 0; t < NUM_UNITS; t++)
-            if ((m == MODE_SHOOT ? validate_shoot(g, seat, me, t) : validate_melee(g, seat, me, t)) == OK)
-                return 1;
-        return 0;
-    case MODE_SKILL:
-        switch (stats_of(u)->skill) {
-        case SK_NONE:
-            return 0;
-        case SK_AIM:
-            return validate_aim(g, seat, me) == OK;
-        case SK_WARCRY:
-        case SK_EXPLODE:
-        case SK_FRENZY:
-        case SK_SPREAD:
-            return validate_skill(g, seat, me, -1) == OK;
-        default: /* 要選對象的技能：有任何合法的對象就算能用 */
-            for (int t = 0; t < NUM_UNITS; t++) {
-                int x, y;
-                Skill sk = stats_of(u)->skill;
-                if ((sk == SK_CHARGE && session_charge_spot(s, t, &x, &y)) ||
-                    (sk == SK_HEAL && validate_heal(g, seat, me, t) == OK) ||
-                    (sk == SK_MARK && validate_mark(g, seat, me, t) == OK) ||
-                    (sk != SK_CHARGE && sk != SK_HEAL && sk != SK_MARK && validate_skill(g, seat, me, t) == OK))
+    case MODE_MOVE: /* 可以穿過隊友，所以鄰格被擋住也不一定走不動：整張圖掃一次 */
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++)
+                if (validate_move(g, seat, me, x, y) == OK)
                     return 1;
-            }
-            return 0;
-        }
+        return 0;
+    case MODE_ATTACK:
+        for (int t = 0; t < NUM_UNITS; t++)
+            if ((stats_of(u)->range > 0 ? validate_shoot(g, seat, me, t) : validate_melee(g, seat, me, t)) == OK)
+                return 1;
+        return 0;
+    case MODE_SKILL1:
+    case MODE_SKILL2: { /* 有任何一格是合法目標就算能用 */
+        int slot = m == MODE_SKILL1 ? 0 : 1;
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++)
+                if (validate_skill(g, seat, me, slot, x, y) == OK)
+                    return 1;
+        return 0;
+    }
     }
     return 0;
 }
@@ -2045,8 +2045,8 @@ static void action_bar(Session *s)
         mode_unit = g->active_unit;
         mode = MODE_MOVE;
     }
-    if (can && !action_available(s, mode)) { /* 目前的模式不能用了（例如射完一發）：換到第一個能用的 */
-        for (int i = 0; i < 3; i++)
+    if (can && !action_available(s, mode)) { /* 目前的模式不能用了（例如打完一下）：換到第一個能用的 */
+        for (int i = 0; i < 4; i++)
             if (action_available(s, (ActMode)i)) {
                 mode = (ActMode)i;
                 break;
@@ -2054,12 +2054,19 @@ static void action_bar(Session *s)
     }
 
     float x = BOARD_X, y = BOARD_Y + VIEW_H + 12, w = 112, h = 40, gap = 8;
-    const char *sk = can ? skill_name(stats_of(&g->units[g->active_unit])->skill) : NULL;
-    const char *skill = sk ? sk : "技能"; /* 對手的隊員、沒有技能的兵種不顯示 */
-    const char *labels[4] = {"移動 1", "射擊 2", "近戰 3", NULL};
-    char skill_label[32];
-    snprintf(skill_label, sizeof(skill_label), "%s 4", skill);
-    labels[3] = skill_label;
+    const Unit *u = can ? &g->units[g->active_unit] : NULL;
+    char labels[4][40];
+    snprintf(labels[0], sizeof(labels[0]), "移動 1");
+    snprintf(labels[1], sizeof(labels[1]), "攻擊 2");
+    for (int k = 0; k < SKILL_SLOTS; k++) {
+        SkillId id = u ? unit_skill(u, k) : SK_NONE;
+        if (id == SK_NONE)
+            snprintf(labels[2 + k], sizeof(labels[2 + k]), "技能 %d", 3 + k);
+        else if (u->cd[k] > 0)
+            snprintf(labels[2 + k], sizeof(labels[2 + k]), "%s（%d）", SKILLS[id].label, u->cd[k]);
+        else
+            snprintf(labels[2 + k], sizeof(labels[2 + k]), "%s %d", SKILLS[id].label, 3 + k);
+    }
 
     for (int i = 0; i < 4; i++) {
         Rectangle r = {x + i * (w + gap), y, w, h};
@@ -2069,25 +2076,28 @@ static void action_bar(Session *s)
         int ok = action_available(s, (ActMode)i); /* 做不了的動作變灰、不能按 */
         if (button(labels[i], r, ok) || (ok && IsKeyPressed(KEY_ONE + i))) {
             mode = (ActMode)i;
-            /* 不用選目標的技能，按下去就送 */
-            Skill sk_now = mode == MODE_SKILL ? stats_of(&g->units[g->active_unit])->skill : SK_NONE;
-            if (sk_now == SK_AIM) {
-                session_aim(s);
-                mode = MODE_SHOOT;
-            } else if (sk_now == SK_WARCRY || sk_now == SK_EXPLODE || sk_now == SK_FRENZY || sk_now == SK_SPREAD) {
-                session_skill(s, -1);
+            int slot = mode_slot();
+            /* 對自己施放的技能不用選目標，按下去就送 */
+            if (slot >= 0 && SKILLS[unit_skill(u, slot)].target == TGT_SELF) {
+                session_skill(s, slot, u->x, u->y);
                 mode = MODE_MOVE;
             }
         }
+        /* 滑鼠指著技能按鈕：在按鈕上方顯示說明 */
+        if (u && i >= 2 && CheckCollisionPointRec(GetMousePosition(), r)) {
+            SkillId id = unit_skill(u, i - 2);
+            if (id != SK_NONE) {
+                char tip[200];
+                snprintf(tip, sizeof(tip), "%s（冷卻 %d 回合）：%s", SKILLS[id].label, SKILLS[id].cooldown,
+                         SKILLS[id].desc);
+                float tw = text_w(tip, 16);
+                DrawRectangleRounded((Rectangle){x, y - 34, tw + 20, 28}, 0.3f, 6, Fade((Color){14, 16, 22, 255}, 0.95f));
+                text(tip, x + 10, y - 29, 16, TEXT);
+            }
+        }
     }
-    int may_pass = session_my_turn(s) && g->counter && g->active_unit == -1;
-    if (may_pass) { /* 反擊的機會：可以放棄 */
-        if (button("放棄反擊 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, 1) || IsKeyPressed(KEY_E))
-            session_pass(s);
-    } else if (button("結束行動 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, can) ||
-               (can && IsKeyPressed(KEY_E))) {
+    if (button("結束行動 E", (Rectangle){x + 4 * (w + gap) + 16, y, 130, h}, can) || (can && IsKeyPressed(KEY_E)))
         session_end(s);
-    }
     if (button("投降", (Rectangle){x + 4 * (w + gap) + 16 + 138, y, 80, h}, s->phase == PH_PLAYING))
         session_leave(s);
 }
@@ -2126,26 +2136,15 @@ static void play_input(Session *s)
     case MODE_MOVE:
         session_move(s, x, y);
         break;
-    case MODE_SHOOT:
-        session_shoot(s, who);
+    case MODE_ATTACK:
+        if (stats_of(&g->units[g->active_unit])->range > 0)
+            session_shoot(s, who);
+        else
+            session_melee(s, who);
         break;
-    case MODE_MELEE:
-        session_melee(s, who);
-        break;
-    case MODE_SKILL:
-        switch (stats_of(&g->units[g->active_unit])->skill) {
-        case SK_CHARGE: {
-            int cx, cy;
-            if (session_charge_spot(s, who, &cx, &cy))
-                session_charge(s, who, cx, cy);
-            else
-                session_charge(s, who, -1, -1); /* 讓 session 顯示不能衝鋒的原因 */
-            break;
-        }
-        case SK_HEAL: session_heal(s, who); break;
-        case SK_MARK: session_mark(s, who); break;
-        default: session_skill(s, who); break;
-        }
+    case MODE_SKILL1:
+    case MODE_SKILL2:
+        session_skill(s, mode_slot(), x, y);
         break;
     }
 }
@@ -2277,7 +2276,7 @@ static void draw_gallery(void)
 static void turn_sounds(Session *s)
 {
     static int was_my_turn = 0, last_left = -1;
-    int mine = s->phase == PH_PLAYING && session_my_turn(s) && !s->g.counter;
+    int mine = s->phase == PH_PLAYING && session_my_turn(s);
     if (mine && !was_my_turn)
         sfx_play(SFX_TURN);
     was_my_turn = mine;

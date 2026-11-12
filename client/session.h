@@ -72,6 +72,8 @@ typedef struct {
     int heal_serial;
     int heal_target, heal_amount;
     int changed;          /* 狀態有變，畫面要重畫；畫面畫完自己清 0 */
+    int last_skill;       /* 最近一個 EV_SKILL 的技能（給後面的 EV_EFFECT 配特效） */
+    int last_caster;      /* 最近一個 EV_SKILL 的施放者 */
     /* 給畫面播特效與音效的事件流：每套用一個對局事件就推一筆；畫面記住自己看到第幾筆 */
     struct {
         Event ev;
@@ -114,17 +116,10 @@ ErrCode session_activate(Session *s, int unit);
 ErrCode session_move(Session *s, int x, int y);
 ErrCode session_shoot(Session *s, int target);
 ErrCode session_melee(Session *s, int target);
-ErrCode session_charge(Session *s, int target, int x, int y);
-ErrCode session_aim(Session *s);
-ErrCode session_heal(Session *s, int target);
-ErrCode session_mark(Session *s, int target);
-ErrCode session_skill(Session *s, int target); /* 其他陣營的技能；不需要對象給 -1 */
-ErrCode session_pass(Session *s);              /* 放棄這次反擊 */
+ErrCode session_skill(Session *s, int slot, int x, int y); /* 第 slot 個技能，目標格 (x,y) */
 void session_pick_faction(Session *s, Faction f);
 void session_pick_mode(Session *s, GameMode mode);
 ErrCode session_end(Session *s);
-/* 衝鋒要站的位置：目標旁邊走得到、花費最少的格子；找不到回傳 0 */
-int session_charge_spot(const Session *s, int target, int *x, int *y);
 
 /* 畫面用的查詢 */
 int session_my_turn(const Session *s);     /* 輪到我、而且沒有在等 server */

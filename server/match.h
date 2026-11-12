@@ -13,8 +13,8 @@
 /* 擲一顆 sides 面骰，回傳 1..sides。測試時換成固定的點數。 */
 typedef int (*RollFn)(void *ctx, int sides);
 
-/* 一個指令最多產生：動作本身 + 回合結算 + 對局結束 */
-#define MATCH_MAX_EVENTS 8
+/* 一個指令最多產生：技能本身 + 它的效果（範圍技能一次可能打到十幾個人，每人兩三則）+ 回合結算 + 對局結束 */
+#define MATCH_MAX_EVENTS 64
 
 typedef struct {
     Event ev[MATCH_MAX_EVENTS];
@@ -30,11 +30,11 @@ typedef struct {
 
 void match_start(Match *m, const Map *map, Faction f0, Faction f1, RollFn roll, void *roll_ctx);
 
-/* 處理對局指令（ACTIVATE、MOVE、SHOOT、MELEE、CHARGE、AIM、HEAL、MARK、SKILL、END_ACTIVATION、PASS）。
+/* 處理對局指令（ACTIVATE、MOVE、SHOOT、MELEE、SKILL、END_ACTIVATION）。
  * 不合法就回傳錯誤代碼、狀態不變、out->n == 0；合法就回傳 OK，out 是要廣播的事件。 */
 ErrCode match_command(Match *m, int seat, const Cmd *c, EventList *out);
 
-/* 回合逾時：結束目前這次啟動（見 timeout_unit）；反擊的機會逾時就當作放棄 */
+/* 回合逾時：結束目前這次啟動（見 timeout_unit） */
 void match_timeout(Match *m, EventList *out);
 
 /* 投降或斷線：loser_seat 判負 */

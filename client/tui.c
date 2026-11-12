@@ -23,14 +23,6 @@ static const char *seat_color(int seat)
 }
 
 
-static int objective_at(const GameState *g, int x, int y)
-{
-    for (int i = 0; i < g->map.obj_n; i++)
-        if (g->map.obj_x[i] == x && g->map.obj_y[i] == y)
-            return i;
-    return -1;
-}
-
 static void print_board(const Session *s)
 {
     const GameState *g = &s->g;
@@ -49,13 +41,7 @@ static void print_board(const Session *s)
                 const Unit *u = &g->units[who];
                 const char *hi = (color && who == g->active_unit) ? C_HI : "";
                 printf("%s%s%s%-2d%s%s", seat_color(u->owner_seat), hi, unit_glyph(u->type), who,
-                       color ? C_RESET : "", u->infected ? "*" : u->marked ? "!" : " ");
-                continue;
-            }
-            int obj = objective_at(g, x, y);
-            if (obj >= 0) {
-                int owner = objective_owner(g, obj);
-                printf("%s <> %s ", owner >= 0 ? seat_color(owner) : "", color ? C_RESET : "");
+                       color ? C_RESET : "", u->st[ST_POISON] ? "*" : u->st[ST_MARK] ? "!" : " ");
                 continue;
             }
             switch (g->map.tiles[y][x]) {
@@ -67,7 +53,7 @@ static void print_board(const Session *s)
         }
         printf("\n");
     }
-    printf("  地形：^ 森林 M 山地（掩體） ~ 河流  <> 據點  ! 被標記  * 感染\n");
+    printf("  地形：^ 森林 M 山地（掩體） ~ 河流  ! 被標記  * 中毒\n");
     for (int seat = 0; seat < NUM_SEATS; seat++) {
         printf("  席位 %d%s %s%s：", seat, seat == s->seat ? "（你）" : "", FACTIONS[g->faction[seat]].label,
                g->faction[seat] == FAC_GREENSKIN ? "" : "");
@@ -83,10 +69,19 @@ static void print_board(const Session *s)
         }
         printf("\n");
     }
-    if (g->counter && g->turn_seat == s->seat && g->active_unit == -1)
-        printf("  反擊：可以選一名已行動的隊員做 1 個動作，或輸入 p 放棄\n");
-    if (g->active_unit >= 0)
-        printf("  啟動中：%d，剩 %d 點行動點%s\n", g->active_unit, g->ap, g->aimed ? "，已瞄準" : "");
+    if (g->active_unit >= 0) {
+        const Unit *u = &g->units[g->active_unit];
+        printf("  啟動中：%d，還能走 %d，%s\n", g->active_unit, g->move_left, g->acted ? "已經做過動作" : "還可以做一個動作");
+        for (int k = 0; k < SKILL_SLOTS; k++) {
+            SkillId id = unit_skill(u, k);
+            if (id == SK_NONE)
+                continue;
+            if (u->cd[k])
+                printf("  技能 %d「%s」：冷卻中（%d 回合）\n", k + 1, SKILLS[id].label, u->cd[k]);
+            else
+                printf("  技能 %d「%s」：%s\n", k + 1, SKILLS[id].label, SKILLS[id].desc);
+        }
+    }
 }
 
 static void render(const Session *s)
@@ -113,15 +108,10 @@ static void help(void)
            "  join <房號>         加入房間\n"
            "  ready              準備\n"
            "  a <隊員>            啟動隊員（例如 a 0）\n"
-           "  m <x> <y>          移動（一次可走到移動力以內的格子）\n"
-           "  s <目標>            射擊\n"
+           "  m <x> <y>          移動（移動力可以拆成動作前後兩段；離開敵人身邊會被藉機攻擊）\n"
+           "  s <目標>            射擊（射手）\n"
            "  f <目標>            近戰（目標要相鄰）\n"
-           "  c <目標>            衝鋒（劍士：多走 2 格並近戰，用掉整次啟動）\n"
-           "  aim                瞄準（長弓手：沒移動時，下一發傷害加倍）\n"
-           "  h <隊友>            治療（牧師：3 格內的隊友，也會解除感染）\n"
-           "  k <目標>            標記（遊俠：全隊攻擊它時取得優勢）\n"
-           "  sk [對象]           其他陣營的技能（號令、戰嚎、引爆、狂熱、散播、汲取）\n"
-           "  p                  放棄這次反擊\n"
+           "  sk <1|2> <x> <y>   用第 1 或第 2 個技能，目標格 (x,y)（對自己的技能填自己的位置）\n"
            "  fac <1-4>          在房間裡選陣營：1 王國遊騎隊 2 矮人鐵衛 3 綠皮戰幫 4 腐沼教團\n"
            "  e                  結束這名隊員的行動\n"
            "  sync               重新同步\n"
@@ -154,22 +144,13 @@ static void handle_input(App *a, char *line)
         session_shoot(s, p1);
     else if (!strcmp(cmd, "f") && sscanf(line, "%*s %d", &p1) == 1)
         session_melee(s, p1);
-    else if (!strcmp(cmd, "c") && sscanf(line, "%*s %d", &p1) == 1) {
-        int x, y;
-        if (session_charge_spot(s, p1, &x, &y))
-            session_charge(s, p1, x, y);
+    else if (!strcmp(cmd, "sk")) {
+        int slot, x, y;
+        if (sscanf(line, "%*s %d %d %d", &slot, &x, &y) == 3 && slot >= 1 && slot <= SKILL_SLOTS)
+            session_skill(s, slot - 1, x, y);
         else
-            printf("沒辦法衝鋒到這個目標旁邊\n");
-    } else if (!strcmp(cmd, "aim"))
-        session_aim(s);
-    else if (!strcmp(cmd, "h") && sscanf(line, "%*s %d", &p1) == 1)
-        session_heal(s, p1);
-    else if (!strcmp(cmd, "k") && sscanf(line, "%*s %d", &p1) == 1)
-        session_mark(s, p1);
-    else if (!strcmp(cmd, "sk"))
-        session_skill(s, sscanf(line, "%*s %d", &p1) == 1 ? p1 : -1);
-    else if (!strcmp(cmd, "p"))
-        session_pass(s);
+            printf("用法：sk <1|2> <x> <y>\n");
+    }
     else if (!strcmp(cmd, "fac") && sscanf(line, "%*s %d", &p1) == 1 && p1 >= 1 && p1 <= FACTION_COUNT)
         session_pick_faction(s, (Faction)(p1 - 1));
     else if (!strcmp(cmd, "e"))

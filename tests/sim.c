@@ -16,7 +16,7 @@ typedef struct {
     int score_a, score_b;
 } Result;
 
-static int skill_use[UNIT_TYPE_COUNT];
+static int skill_use[SKILL_COUNT];
 
 static int play(const Map *map, Faction f0, Faction f1, unsigned seed, int *wiped, int *rounds, int score[2])
 {
@@ -32,9 +32,8 @@ static int play(const Map *map, Faction f0, Faction f1, unsigned seed, int *wipe
             exit(1);
         }
         for (int i = 0; i < out.n; i++)
-            if (out.ev[i].type == EV_SKILL || out.ev[i].type == EV_AIM || out.ev[i].type == EV_MARK ||
-                out.ev[i].type == EV_HEAL || out.ev[i].type == EV_CHARGE)
-                skill_use[m.g.units[out.ev[i].unit].type]++;
+            if (out.ev[i].type == EV_SKILL)
+                skill_use[unit_skill(&m.g.units[out.ev[i].unit], out.ev[i].aux)]++;
     }
     if (!m.g.over) {
         fprintf(stderr, "對局沒有結束（seed %u）\n", seed);
@@ -116,8 +115,7 @@ int main(int argc, char *argv[])
         }
     printf("\n先手（席位 0）勝率：%.1f%%\n", 100.0 * seat0_wins / total);
     printf("\n技能使用次數（全部場次）：\n");
-    for (int t = 0; t < UNIT_TYPE_COUNT; t++)
-        if (UNIT_STATS[t].skill != SK_NONE)
-            printf("  %-8s %d\n", UNIT_STATS[t].label, skill_use[t]);
+    for (int k = 1; k < SKILL_COUNT; k++)
+        printf("  %-8s %d\n", SKILLS[k].label, skill_use[k]);
     return 0;
 }

@@ -93,9 +93,19 @@ static void test_session_flow(void)
     CHECK(session_move(&s, 2, 4) == OK);
     CHECK(last(&cap).type == CMD_MOVE && last(&cap).x == 2 && last(&cap).y == 4);
     session_handle_line(&s, "EV_MOVE 2 0 2 4");
-    CHECK(s.g.units[0].x == 2 && s.g.ap == 1);
+    CHECK(s.g.units[0].x == 2 && s.g.move_left == 2);
+    /* 技能：本地先驗（嘲諷要指自己），送出的是 SKILL unit slot x y */
+    CHECK(session_skill(&s, 1, 5, 5) == E_BAD_TARGET);
+    CHECK(session_skill(&s, 1, 2, 4) == OK);
+    CHECK(last(&cap).type == CMD_SKILL && last(&cap).slot == 1 && last(&cap).x == 2 && last(&cap).y == 4);
+    session_handle_line(&s, "EV_SKILL 3 0 1 2 4 0");
+    CHECK(s.g.acted && s.g.units[0].cd[1] == SKILLS[SK_TAUNT].cooldown && session_can_act(&s));
+    /* 技能後面還有效果沒到：先不能操作 */
+    s.g.expect = 1;
+    CHECK(!session_my_turn(&s));
+    s.g.expect = 0;
     CHECK(session_end(&s) == OK);
-    session_handle_line(&s, "EV_END_ACT 3 0");
+    session_handle_line(&s, "EV_END_ACT 4 0");
     CHECK(!session_my_turn(&s)); /* 換對手 */
     CHECK(s.g.turn_seat == 1);
 }
