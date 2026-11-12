@@ -185,33 +185,24 @@ static void describe_event(Session *s, const Event *e)
         char dice[96];
         /* 優勢或劣勢只看目標有沒有被標記、站在哪裡，套用攻擊後都沒變，可以直接算 */
         int mode = attack_mode(g, e->unit, e->target, e->kind);
-        if (e->roll2)
-            snprintf(dice, sizeof(dice), "命運骰 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
-        else
-            snprintf(dice, sizeof(dice), "命運骰 %d", e->roll);
-        if (e->reroll) { /* 綠皮怒氣：第一擊大失誤重擲 */
-            size_t l = strlen(dice);
-            snprintf(dice + l, sizeof(dice) - l, "，怒氣重擲 %d", e->reroll);
+        int used = e->roll;
+        if (e->roll2) {
+            used = mode > 0 ? (e->roll > e->roll2 ? e->roll : e->roll2) : (e->roll < e->roll2 ? e->roll : e->roll2);
+            snprintf(dice, sizeof(dice), "擲 %d、%d（%s）", e->roll, e->roll2, mode > 0 ? "優勢取高" : "劣勢取低");
+        } else {
+            snprintf(dice, sizeof(dice), "擲 %d", e->roll);
         }
         const char *verb = e->type == EV_CHARGE ? "衝鋒" : e->kind == ATK_MELEE ? "近戰" : "射擊";
         if (e->hit)
-            add_log(s, "%s %s %s：%s→%s，%d 傷害", unit_label(g, e->unit), verb, unit_label(g, e->target), dice,
-                    fate_name(e->need), e->dmg);
+            add_log(s, "%s %s %s：%s／需要 %d，%s %d 傷害", unit_label(g, e->unit), verb, unit_label(g, e->target), dice,
+                    e->need, used == DICE_SIDES ? "爆擊！" : "命中", e->dmg);
         else
-            add_log(s, "%s %s %s：%s→大失誤！", unit_label(g, e->unit), verb, unit_label(g, e->target), dice);
+            add_log(s, "%s %s %s：%s／需要 %d，沒中", unit_label(g, e->unit), verb, unit_label(g, e->target), dice,
+                    e->need);
         if (e->hit && g->units[e->target].hp <= 0)
             add_log(s, "%s 陣亡", unit_label(g, e->target));
         break;
     }
-    case EV_FUMBLE:
-        if (e->aux == FUMBLE_SLIP)
-            add_log(s, "%s 滑倒了！受 %d 傷害，這次行動結束", unit_label(g, e->unit), e->amount);
-        else if (e->aux == FUMBLE_ALLY)
-            add_log(s, "%s 打到隊友 %s！%d 傷害", unit_label(g, e->unit), unit_label(g, e->target), e->amount);
-        else
-            add_log(s, "%s 的武器脫手飛出去，砸中 %s！%d 傷害", unit_label(g, e->unit), unit_label(g, e->target),
-                    e->amount);
-        break;
     case EV_KNOCK:
         if (e->aux == KNOCK_DROWN)
             add_log(s, "%s 被擊飛掉進河裡，淘汰！", unit_label(g, e->unit));

@@ -228,21 +228,27 @@ static ActMode mode = MODE_MOVE;
 static int pick_pending = -1; /* 點一次只是選取（看單位卡），再點一次（或按空白鍵）才啟動 */
 static int mode_unit = -1; /* 換人啟動時把模式重設成移動 */
 
-/* 大失誤（命運值 1）的機率（百分比），已算進修正、優勢劣勢、綠皮怒氣重擲 */
+/* 命中機率（百分比），已算進優勢劣勢；擲 1 一定沒中、擲 20 一定命中 */
 static int hit_chance(const GameState *g, int a, int t, AttackKind kind)
 {
-    int b = fate_bonus(g, a, t, kind);
-    float f1 = (float)(1 - b) / FATE_SIDES; /* 擲出 1-b 以下就是大失誤 */
-    f1 = f1 < 0 ? 0 : f1 > 1 ? 1 : f1;
-    float f = f1;
+    int need = hit_need(g, a, t, kind);
+    float p = (float)(DICE_SIDES - need + 1) / DICE_SIDES;
+    p = p < 0.05f ? 0.05f : p > 0.95f ? 0.95f : p;
     int m = attack_mode(g, a, t, kind);
     if (m > 0)
-        f = f * f;
+        p = 1 - (1 - p) * (1 - p);
     else if (m < 0)
-        f = 1 - (1 - f) * (1 - f);
-    if (g->faction[seat_of_unit(a)] == FAC_GREENSKIN && g->active_unit == a && g->shots + g->melees == 0)
-        f = f * f1; /* 怒氣：大失誤會重擲一次 */
-    return (int)(f * 100 + 0.5f);
+        p = p * p;
+    return (int)(p * 100 + 0.5f);
+}
+
+/* 這次攻擊實際採用的那顆 d20 */
+static int used_roll(const GameState *g, const Event *e)
+{
+    if (!e->roll2)
+        return e->roll;
+    int m = attack_mode(g, e->unit, e->target, e->kind);
+    return m > 0 ? (e->roll > e->roll2 ? e->roll : e->roll2) : (e->roll < e->roll2 ? e->roll : e->roll2);
 }
 
 /* 這一格在目前模式下能不能點，以及要畫什麼顏色的框；回傳 0 表示不能點 */
@@ -651,6 +657,89 @@ static void pick_tile(const GameState *g)
     }
 }
 
+/* ---- 範圍預覽 ---- */
+
+/* 威脅範圍：u 這一輪走得到的格子（1），以及從那些格子打得到的格子（2） */
+static unsigned char threat[MAP_H][MAP_W];
+
+static void compute_threat(const GameState *g, int u)
+{
+    const Unit *me = &g->units[u];
+    const UnitStats *st = stats_of(me);
+    int budget = st->move + me->move_bonus;
+    int dist[MAP_H][MAP_W];
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            dist[y][x] = 1 << 20;
+            threat[y][x] = 0;
+        }
+    /* 簡單的 Bellman-Ford：地圖只有 117 格，反覆放鬆到不變為止 */
+    dist[me->y][me->x] = 0;
+    static const int dx[] = {1, -1, 0, 0}, dy[] = {0, 0, 1, -1};
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++) {
+                if (dist[y][x] >= budget)
+                    continue;
+                for (int k = 0; k < 4; k++) {
+                    int nx = x + dx[k], ny = y + dy[k];
+                    if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H)
+                        continue;
+                    int c = TILE_MOVE_COST[g->map.tiles[ny][nx]];
+                    int other = unit_at(g, nx, ny);
+                    if (c <= 0 || (other >= 0 && other != u) || dist[y][x] + c > budget || dist[y][x] + c >= dist[ny][nx])
+                        continue;
+                    dist[ny][nx] = dist[y][x] + c;
+                    changed = 1;
+                }
+            }
+    }
+    int reach = st->range > 0 ? st->range : 1;
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            if (dist[y][x] > budget)
+                continue;
+            threat[y][x] = 1;
+        }
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            if (threat[y][x] != 1)
+                continue;
+            for (int ty = 0; ty < MAP_H; ty++)
+                for (int tx = 0; tx < MAP_W; tx++)
+                    if (!threat[ty][tx] && distance(x, y, tx, ty) <= reach)
+                        threat[ty][tx] = 2;
+        }
+}
+
+/* 滑鼠指著的敵人（沒在選攻擊目標的時候）：要畫它的威脅範圍 */
+static int threat_target(Session *s)
+{
+    const GameState *g = &s->g;
+    if (hover_x < 0)
+        return -1;
+    int who = unit_at(g, hover_x, hover_y);
+    if (who < 0 || seat_of_unit(who) == s->seat)
+        return -1;
+    if (session_can_act(s) && (mode == MODE_SHOOT || mode == MODE_MELEE || mode == MODE_SKILL))
+        return -1; /* 正在選攻擊或技能的目標：顯示命中率就好 */
+    return who;
+}
+
+/* 移動模式指著一格走得到的格子：假裝走過去，看從那格打得到誰（用來預覽命中率） */
+static int preview_from(Session *s, GameState *out)
+{
+    GameState *g = &s->g;
+    int act = session_can_act(s) ? g->active_unit : -1;
+    if (act < 0 || mode != MODE_MOVE || hover_x < 0 || validate_move(g, s->seat, act, hover_x, hover_y) != OK)
+        return -1;
+    *out = *g;
+    out->units[act].x = hover_x;
+    out->units[act].y = hover_y;
+    return act;
+}
+
 static void draw_hints3d(Session *s)
 {
     GameState *g = &s->g;
@@ -662,6 +751,43 @@ static void draw_hints3d(Session *s)
             if (act >= 0 && mode == MODE_MOVE && validate_move(g, s->seat, act, x, y) == OK)
                 DrawCube((Vector3){x + 0.5f, h, y + 0.5f}, 0.9f, 0.02f, 0.9f, Fade((Color){80, 220, 120, 255}, 0.55f));
         }
+    /* 攻擊範圍：啟動中的隊員一直畫出來（淡），選射擊或近戰時更明顯。
+     * 移動模式下指著走得到的格子時，改從那一格算，走之前就知道過去能打到哪 */
+    if (act >= 0) {
+        const UnitStats *st = stats_of(&g->units[act]);
+        int reach = st->range > 0 ? st->range : 1;
+        int ox = g->units[act].x, oy = g->units[act].y;
+        if (mode == MODE_MOVE && hover_x >= 0 && validate_move(g, s->seat, act, hover_x, hover_y) == OK) {
+            ox = hover_x;
+            oy = hover_y;
+        }
+        int strong = mode == MODE_SHOOT || mode == MODE_MELEE || ox != g->units[act].x || oy != g->units[act].y;
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++)
+                if ((x != ox || y != oy) && distance(ox, oy, x, y) <= reach) {
+                    float h = tile_top(g, x, y) + 0.02f;
+                    Vector3 c = {x + 0.5f, h, y + 0.5f};
+                    if (strong)
+                        DrawCube(c, 0.92f, 0.015f, 0.92f, Fade((Color){255, 80, 70, 255}, 0.14f));
+                    DrawCubeWires(c, 0.9f, 0.015f, 0.9f, Fade((Color){255, 90, 80, 255}, strong ? 0.75f : 0.35f));
+                }
+    }
+    /* 威脅範圍：指著敵人時，它走得到的格子淡紅、打得到的格子紅框 */
+    int tt = threat_target(s);
+    if (tt >= 0) {
+        compute_threat(g, tt);
+        for (int y = 0; y < MAP_H; y++)
+            for (int x = 0; x < MAP_W; x++) {
+                if (!threat[y][x])
+                    continue;
+                float h = tile_top(g, x, y) + 0.018f;
+                Vector3 c = {x + 0.5f, h, y + 0.5f};
+                if (threat[y][x] == 1)
+                    DrawCube(c, 0.92f, 0.015f, 0.92f, Fade((Color){230, 70, 60, 255}, 0.28f));
+                else
+                    DrawCubeWires(c, 0.86f, 0.015f, 0.86f, Fade((Color){255, 110, 90, 255}, 0.85f));
+            }
+    }
     rlEnableDepthMask();
     for (int i = 0; i < NUM_UNITS; i++) {
         Color hc;
@@ -840,7 +966,7 @@ static void play_event_fx(Session *s)
             if (e->hit)
                 recoil_t0[e->target] = GetTime() + later;
             Vector3 t = Vector3Add(unit_center(g, e->target), up);
-            if (e->hit && e->need >= FATE_SIDES)
+            if (e->hit && used_roll(g, e) == DICE_SIDES) /* 爆擊：畫面震一下 */
                 shake(0.15f, later);
             if (e->hit) {
                 burst(t, 14 + e->dmg * 2, (Color){255, 110, 50, 255}, 1.6f, 1.4f, 0.55f, 0.07f, 4, later);
@@ -938,34 +1064,7 @@ static void play_event_fx(Session *s)
             }
             break;
         }
-        case EV_FUMBLE: {
-            /* 大失誤：跟著前一則攻擊，等擲骰動畫跑完才演 */
-            double t0 = GetTime() + DICE_ROLL_SEC;
-            later = DICE_ROLL_SEC;
-            const char *what = e->aux == FUMBLE_SLIP ? "滑倒！" : e->aux == FUMBLE_ALLY ? "打到隊友！" : "武器脫手！";
-            add_float(e->unit, what, (Color){255, 170, 90, 255}, t0);
-            if (!quiet)
-                sfx_play_later(SFX_MISS, later);
-            Vector3 a = Vector3Add(unit_center(g, e->unit), up);
-            if (e->aux == FUMBLE_SLIP) {
-                burst(unit_center(g, e->unit), 10, (Color){200, 185, 150, 255}, 0.9f, 0.6f, 0.5f, 0.06f, 3, later);
-            } else if (e->target >= 0) {
-                Vector3 v = Vector3Add(unit_center(g, e->target), up);
-                if (e->aux == FUMBLE_THROW) /* 武器飛過去的弧線 */
-                    beam(a, v, (Color){200, 200, 210, 255}, 0.5f, later);
-                burst(v, 14, (Color){255, 120, 60, 255}, 1.2f, 1.2f, 0.5f, 0.07f, 4, later + 0.15);
-                char dm[16];
-                snprintf(dm, sizeof(dm), "-%d", e->amount);
-                add_float(e->target, dm, (Color){255, 80, 70, 255}, t0 + 0.2);
-                if (!quiet)
-                    sfx_play_later(SFX_HIT, later + 0.15);
-            }
-            break;
-        }
         case EV_KNOCK: {
-            /* 前一則是同一人的滑倒：這是滑出去，不是被打飛 */
-            const Event *prev = fxq_seen > 0 ? &s->fxq[(fxq_seen - 1) % SESSION_FXQ].ev : NULL;
-            int slid = prev && prev->type == EV_FUMBLE && prev->aux == FUMBLE_SLIP && prev->unit == e->unit;
             later = DICE_ROLL_SEC;
             double t0 = GetTime() + later;
             Vector3 v = Vector3Add(unit_center(g, e->unit), up);
@@ -981,7 +1080,7 @@ static void play_event_fx(Session *s)
                 add_float(e->unit, "撞牆！", (Color){255, 220, 60, 255}, t0 + 0.1);
                 burst(v, 14, (Color){180, 170, 160, 255}, 1.2f, 1.0f, 0.5f, 0.07f, 4, later);
             } else {
-                add_float(e->unit, slid ? "滑出去！" : "擊飛！", (Color){255, 220, 60, 255}, t0 + 0.1);
+                add_float(e->unit, "擊退！", (Color){255, 220, 60, 255}, t0 + 0.1);
                 burst(tile_center(g, ox, oy), 12, (Color){220, 205, 170, 255}, 1.0f, 0.8f, 0.5f, 0.06f, 3, later);
             }
             if (!quiet)
@@ -1139,6 +1238,8 @@ static void draw_overlay2d(Session *s)
     GameState *g = &s->g;
     int hov = panel_hover >= 0 ? panel_hover : hover_x >= 0 ? unit_at(g, hover_x, hover_y) : -1;
     Vector2 hov_p = {-1000, -1000};
+    static GameState pv; /* 移動預覽用的假想局面（放 static 免得每幀在堆疊上配一大塊） */
+    int pv_act = preview_from(s, &pv);
     for (int i = 0; i < NUM_UNITS; i++) {
         Unit *u = &g->units[i];
         if (!unit_alive(u))
@@ -1180,11 +1281,26 @@ static void draw_overlay2d(Session *s)
         Color hc;
         int chance;
         if (is_target_hint(s, i, &hc, &chance) && chance >= 0) {
-            char pct[16];
-            snprintf(pct, sizeof(pct), "失誤%d%%", chance);
+            /* 命中率加上傷害範圍，例如「命中72% 5~9」 */
+            const UnitStats *ast = stats_of(&g->units[g->active_unit]);
+            Dice d = mode == MODE_SHOOT ? ast->shoot_dmg : ast->melee_dmg;
+            char pct[40];
+            snprintf(pct, sizeof(pct), "命中%d%% %d~%d", chance, d.n + d.bonus, d.n * d.sides + d.bonus);
             float pw = text_w(pct, 18);
-            DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 20}, 0.4f, 4, Fade(BLACK, 0.6f));
+            DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 20}, 0.4f, 4, Fade(BLACK, 0.65f));
             text(pct, p.x - pw / 2, p.y + 9, 18, hc);
+        } else if (pv_act >= 0 && seat_of_unit(i) != s->seat) {
+            /* 移動預覽：從指著的那格打得到這名敵人 */
+            const UnitStats *ast = stats_of(&pv.units[pv_act]);
+            int dd = distance(pv.units[pv_act].x, pv.units[pv_act].y, u->x, u->y);
+            AttackKind k = ast->range > 0 ? ATK_SHOOT : ATK_MELEE;
+            if ((k == ATK_SHOOT && dd <= ast->range) || (k == ATK_MELEE && dd == 1)) {
+                char pct[24];
+                snprintf(pct, sizeof(pct), "可打 %d%%", hit_chance(&pv, pv_act, i, k));
+                float pw = text_w(pct, 16);
+                DrawRectangleRounded((Rectangle){p.x - pw / 2 - 4, p.y + 8, pw + 8, 18}, 0.4f, 4, Fade(BLACK, 0.6f));
+                text(pct, p.x - pw / 2, p.y + 9, 16, (Color){150, 200, 255, 255});
+            }
         }
     }
     if (hov >= 0 && unit_alive(&g->units[hov]) && hov_p.x > -1000) {
@@ -1249,11 +1365,16 @@ static void check_new_dice(Session *s)
         dice.dmg = s->fx_dmg;
         dice.mode = s->fx_mode;
         char t[16];
-        if (dice.hit) { /* 大失誤的浮字由 EV_FUMBLE 的特效負責 */
-            snprintf(t, sizeof(t), dice.need >= FATE_SIDES ? "-%d!!" : "-%d", dice.dmg);
-            add_float(dice.to, t, dice.need >= FATE_SIDES ? (Color){255, 220, 60, 255} : (Color){255, 80, 70, 255},
-                      now + DICE_ROLL_SEC);
-        }
+        int crit = dice.hit && (dice.roll2 ? (dice.mode > 0 ? (dice.roll > dice.roll2 ? dice.roll : dice.roll2)
+                                                            : (dice.roll < dice.roll2 ? dice.roll : dice.roll2))
+                                           : dice.roll) == DICE_SIDES;
+        if (dice.hit)
+            snprintf(t, sizeof(t), crit ? "-%d!!" : "-%d", dice.dmg);
+        else
+            snprintf(t, sizeof(t), "MISS");
+        add_float(dice.to, t,
+                  !dice.hit ? (Color){220, 220, 220, 255} : crit ? (Color){255, 220, 60, 255} : (Color){255, 80, 70, 255},
+                  now + DICE_ROLL_SEC);
     }
     if (s->heal_serial != heal_seen) {
         heal_seen = s->heal_serial;
@@ -1263,7 +1384,7 @@ static void check_new_dice(Session *s)
     }
 }
 
-/* 一顆 d6：圓角方塊加上點數；dim 表示這顆沒被採用 */
+/* 一顆 d20：圓角方塊加上點數；dim 表示這顆沒被採用 */
 static void draw_die(Vector2 c, int value, Color edge, int dim)
 {
     Color face = dim ? (Color){60, 60, 66, 255} : (Color){245, 240, 225, 255};
@@ -1302,15 +1423,14 @@ static void draw_dice_panel(Session *s)
 
     /* 滾動中：每 0.05 秒換一個亂數；停下來後顯示真正的點數 */
     int spin = (int)(GetTime() * 20);
-    int r1 = rolling ? 1 + (spin * 7 + 3) % FATE_SIDES : dice.roll;
-    int r2 = rolling ? 1 + (spin * 13 + 11) % FATE_SIDES : dice.roll2;
+    int r1 = rolling ? 1 + (spin * 7 + 3) % DICE_SIDES : dice.roll;
+    int r2 = rolling ? 1 + (spin * 13 + 11) % DICE_SIDES : dice.roll2;
     int two = dice.roll2 > 0;
     int used = !two ? 1 : dice.mode > 0 ? (dice.roll >= dice.roll2 ? 1 : 2) : (dice.roll <= dice.roll2 ? 1 : 2);
-    /* 結果的顏色：大失誤灰紅、普通白、重擊橘、爆擊金 */
-    Color fc = dice.need <= 1 ? (Color){230, 110, 100, 255}
-               : dice.need >= FATE_SIDES ? (Color){255, 215, 60, 255}
-               : dice.need >= 4 ? (Color){255, 150, 60, 255}
-                                : (Color){235, 235, 235, 255};
+    int use_v = !two ? dice.roll : used == 1 ? dice.roll : dice.roll2;
+    int crit = dice.hit && use_v == DICE_SIDES;
+    /* 結果的顏色：沒中灰、命中橘、爆擊金 */
+    Color fc = !dice.hit ? (Color){170, 170, 180, 255} : crit ? (Color){255, 215, 60, 255} : (Color){255, 170, 70, 255};
     Color edge = rolling ? (Color){200, 200, 210, 255} : fc;
 
     float dy = y + 72;
@@ -1319,14 +1439,7 @@ static void draw_dice_panel(Session *s)
         draw_die((Vector2){x + 122, dy}, r2, edge, !rolling && used != 2);
     float tx = x + (two ? 168 : 98);
     char need[48];
-    int die = dice.roll; /* 實際採用的那顆（綠皮重擲時是重擲那顆，這裡只是顯示修正） */
-    if (two)
-        die = used == 1 ? dice.roll : dice.roll2;
-    int bonus = dice.need - die;
-    if (!rolling && bonus != 0)
-        snprintf(need, sizeof(need), "命運骰（修正 %+d）", bonus);
-    else
-        snprintf(need, sizeof(need), "命運骰");
+    snprintf(need, sizeof(need), "需要 ≥ %d", dice.need);
     text(need, tx, dy - 30, 20, Fade(DIM, alpha));
     if (two)
         text(dice.mode > 0 ? "優勢：取高" : "劣勢：取低", tx, dy - 6, 17,
@@ -1334,12 +1447,12 @@ static void draw_dice_panel(Session *s)
 
     if (!rolling) {
         char res[48];
-        if (dice.need <= 1)
-            snprintf(res, sizeof(res), "大失誤！");
-        else if (dice.need >= FATE_SIDES)
-            snprintf(res, sizeof(res), "爆擊！ %d 傷害，擊飛", dice.dmg);
+        if (!dice.hit)
+            snprintf(res, sizeof(res), "沒中");
+        else if (crit)
+            snprintf(res, sizeof(res), "爆擊！ %d 傷害", dice.dmg);
         else
-            snprintf(res, sizeof(res), "%s  %d 傷害", fate_name(dice.need), dice.dmg);
+            snprintf(res, sizeof(res), "命中！ %d 傷害", dice.dmg);
         text(res, tx, dy + 18, 28, Fade(fc, alpha));
     }
 }
@@ -1562,13 +1675,6 @@ static void dice_range(Dice d, char *out, size_t sz)
     snprintf(out, sz, "%d~%d", d.n + d.bonus, d.n * d.sides + d.bonus);
 }
 
-/* d20 擲 need 以上的機率 */
-static int need_pct(int need)
-{
-    int p = (21 - need) * 5;
-    return p < 0 ? 0 : p > 100 ? 100 : p;
-}
-
 #define CARD_H 262
 
 /* 單位卡：名稱與血條 → 四格數值 → 射擊／近戰 → 能力 → 目前狀態 → 陣營特性 */
@@ -1608,8 +1714,8 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
     y += 24;
 
     /* 四格數值 */
-    const char *names[4] = {"移動", "射程", "控制值", "擊殺分"};
-    int vals[4] = {st->move, st->range, st->ctrl, KILL_VALUE[u->type]};
+    const char *names[4] = {"移動", "射程", "護甲 AC", "擊殺分"};
+    int vals[4] = {st->move, st->range, st->ac, KILL_VALUE[u->type]};
     float bw = (w - 18) / 4;
     for (int k = 0; k < 4; k++) {
         float bx = x + k * (bw + 6);
@@ -1623,24 +1729,23 @@ static void draw_unit_card(Session *s, int i, float x, float y, float w)
     }
     y += 52;
 
-    /* 射擊、近戰：擲幾以上命中（機率）、傷害範圍 */
+    /* 基本攻擊：命中加值（d20 + 加值 ≥ 目標 AC）、傷害範圍 */
     char rng[16];
-    text("射擊", x, y, 16, LABEL);
     if (st->range > 0) {
         dice_range(st->shoot_dmg, rng, sizeof(rng));
-        snprintf(buf, sizeof(buf), "擲 %d+ 命中（%d%%，每遠 2 格 +1）  傷害 %s", st->shoot_need, need_pct(st->shoot_need), rng);
+        text("射擊", x, y, 16, LABEL);
+        snprintf(buf, sizeof(buf), "命中 +%d  傷害 %s", st->atk, rng);
         text(buf, x + 40, y, 16, TEXT);
+        y += 21;
+        snprintf(buf, sizeof(buf), "超過射程一半（%d 格以上）或目標在掩體裡：劣勢", st->range / 2 + 1);
+        text(buf, x + 40, y, 14, DIM);
     } else {
-        text("不能射擊", x + 40, y, 16, DIM);
-    }
-    y += 21;
-    text("近戰", x, y, 16, LABEL);
-    if (st->melee_need > 0) {
         dice_range(st->melee_dmg, rng, sizeof(rng));
-        snprintf(buf, sizeof(buf), "擲 %d+ 命中（%d%%）  傷害 %s", st->melee_need, need_pct(st->melee_need), rng);
+        text("近戰", x, y, 16, LABEL);
+        snprintf(buf, sizeof(buf), "命中 +%d  傷害 %s", st->atk, rng);
         text(buf, x + 40, y, 16, TEXT);
-    } else {
-        text("不能近戰", x + 40, y, 16, DIM);
+        y += 21;
+        text("只能打相鄰的敵人", x + 40, y, 14, DIM);
     }
     y += 26;
 
@@ -1856,9 +1961,9 @@ static void room_ui(Session *s)
     /* 選陣營：四個按鈕，選中的有金框；按準備之前都可以換 */
     static const char *desc[FACTION_COUNT] = {
         "4 人・精英：聖甲減傷、每人一個技能",
-        "5 人・精英：連擊（射擊或近戰兩次）",
-        "8 人・人海：第一擊大失誤重擲、衝鋒加傷",
-        "6 人・消耗：感染（受傷 +2）、腐皮減傷",
+        "5 人・高護甲：盾衛擋路、符文元素",
+        "8 人・人海：圍毆提高命中",
+        "6 人・消耗：感染（受傷 +2）、刺客處決",
     };
     text("選擇陣營", cx - text_w("選擇陣營", 20) / 2, BOARD_Y + 160, 20, TEXT);
     for (int f = 0; f < FACTION_COUNT; f++) {

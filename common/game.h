@@ -28,10 +28,8 @@
 #define MAX_OBJECTIVES 4
 #define MAX_ROUNDS 6 /* 打滿還沒分出勝負就比擊殺分 */
 #define AP_PER_ACTIVATION 2
-#define FATE_SIDES 6 /* 命運骰：每次攻擊擲一顆 d6 決定結果 */
+#define DICE_SIDES 20 /* 命中擲 d20 */
 #define KNOCK_DAMAGE 2 /* 被擊退撞到東西時受的傷害 */
-#define FUMBLE_SLIP_DAMAGE 3  /* 滑倒自己受的傷害（接著往隨機方向滑一格） */
-#define FUMBLE_THROW_DAMAGE 4 /* 武器脫手砸到人的傷害 */
 #define CHARGE_EXTRA_MOVE 2
 #define TURN_SECONDS 45 /* 每次啟動（含選人）的時間限制，server 可以用 -T 改 */
 #define COUNTER_MOVE 1 /* 反擊時最多移動多少（第二版規則拿掉了反擊，留著給舊快照用不到） */
@@ -129,13 +127,15 @@ typedef struct {
     int max_hp;
     int move;
     int range;      /* 0 表示不能射擊 */
-    int shoot_need; /* 射擊門檻 = shoot_need + 距離 / 2 */
+    int shoot_need; /* 非 0 表示基本攻擊是射擊（第三版起命中改看 atk 對 AC） */
     Dice shoot_dmg;
-    int melee_need; /* 0 表示不能近戰 */
+    int melee_need; /* 非 0 表示基本攻擊是近戰 */
     Dice melee_dmg;
     Skill skill;
     int passive; /* PA_* */
-    int ctrl;    /* 控制值：據點由附近控制值總和較高的一方佔領（精英 2、雜兵 1、哥布林 0） */
+    int ctrl;    /* 控制值（第二版起沒有據點，只拿來分精英／雜兵） */
+    int atk;     /* 攻擊加值：d20 + atk ≥ 目標 AC 就命中 */
+    int ac;      /* 護甲值 */
 } UnitStats;
 
 typedef struct {
@@ -192,7 +192,7 @@ typedef struct {
     int score[NUM_SEATS];
     GameMode mode;   /* 勝利條件 */
     int quota;       /* 這一輪輪到的一方還能連續啟動幾名（人多的一方一輪動多人，雙方差不多同時動完） */
-    int followup;    /* 剛套用的攻擊後面還有一則事件要來（大失誤 → EV_FUMBLE、爆擊 → EV_KNOCK）；server 一定會接著送，不進快照 */
+    int followup;    /* 剛套用的事件後面還有一則事件要來（之後的擊退技能會用到）；server 一定會接著送，不進快照 */
     Unit units[NUM_UNITS];
     uint32_t last_seq; /* 最後套用的事件流水號 */
     int over;          /* 對局已結束 */
@@ -211,8 +211,7 @@ typedef enum {
     EV_END_ACT,
     EV_PASS,    /* 放棄這次反擊 */
     EV_TIMEOUT, /* 回合逾時：unit 的行動直接結束（還沒啟動的也算行動過） */
-    EV_FUMBLE,  /* 命運骰 1：糗事。unit 出糗，kind 見 FumbleKind（存在 aux），target 是被波及的人，amount 是傷害 */
-    EV_KNOCK,   /* 命運骰 6：unit 被擊退到 (x,y)；aux 見 KnockResult，target 是撞到的人，amount 是撞擊傷害 */
+    EV_KNOCK,   /* 擊退：unit 被推到 (x,y)；aux 見 KnockResult，target 是撞到的人，amount 是撞擊傷害 */
     EV_ROUND,
     EV_GAME_OVER,
 } EventType;
@@ -230,13 +229,6 @@ typedef enum {
     OVER_COMMANDER, /* 斬首模式：指揮官陣亡 */
 } OverReason;
 
-/* 命運骰擲出 1 時的糗事 */
-typedef enum {
-    FUMBLE_SLIP = 0, /* 滑倒：自己受傷、往隨機方向滑一格，這次行動直接結束 */
-    FUMBLE_ALLY,     /* 打到旁邊的隊友：1.5 倍傷害，再把他打飛一格 */
-    FUMBLE_THROW,    /* 武器脫手：砸到 2 格內隨機一人，自己去撿武器，行動結束 */
-} FumbleKind;
-
 /* 擊退的結果 */
 typedef enum {
     KNOCK_MOVED = 0, /* 一路沒擋，退到 (x,y) */
@@ -252,9 +244,9 @@ typedef struct {
     int x, y;                  /* MOVE / CHARGE 的目的地 */
     int target;                /* ATTACK / CHARGE / HEAL / MARK / SKILL 的對象（SKILL 沒有對象時 -1） */
     AttackKind kind;           /* ATTACK（CHARGE 一定是近戰） */
-    int roll, roll2;           /* 命運骰 d6；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
-    int reroll;                /* 綠皮怒氣（第一擊沒中）重擲的那一顆，沒有就是 0 */
-    int need, hit, dmg;        /* need：加上修正後的命運值（1–6）；hit：不是大失誤；dmg：傷害（已含所有加成與減免） */
+    int roll, roll2;           /* d20；roll2 是優勢或劣勢時的第二顆，沒有就是 0 */
+    int reroll;                /* 保留欄位（第三版沒有重擲），一律 0 */
+    int need, hit, dmg;        /* 要擲到幾以上、是否命中（擲 20 一定命中而且爆擊）、傷害（已含所有加成與減免） */
     int splash;                /* 斧狂戰士波及的另一名敵人，沒有就是 -1 */
     int amount;                /* HEAL / SKILL：回復量或技能的數值 */
     int aux;                   /* SKILL：汲取時回血的隊員 */
@@ -294,12 +286,10 @@ int map_load(Map *m, int id, const char *path);
 void game_init(GameState *g, const Map *m, Faction f0, Faction f1);
 int is_commander(UnitType t); /* 各陣營的指揮官：劍士、鐵衛隊長、戰酋、疫病祭司 */
 int commander_of(const GameState *g, int seat); /* 該席指揮官的編號 */
-/* 命運骰的修正（−2..+2）：兵種擅不擅長這種攻擊、遠距離射擊、號令、齊射、腐臭 */
-int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind);
-/* 命運值決定傷害倍率：2–3 原傷害、4–5 重擊 ×1.25、6 爆擊 ×1.5（都無條件進位；1 是大失誤，沒有傷害）
- * 命運值 5 擊飛 1 格、6 擊飛 2 格 */
-int fate_damage(int fate, int rolled);
-const char *fate_name(int fate);
+/* 攻擊加值：兵種的 atk、綠皮圍毆、號令 */
+int attack_bonus(const GameState *g, int attacker, int target, AttackKind kind);
+/* d20 要擲到幾以上才命中（2–20）：目標 AC − 攻擊加值；擲 1 一定沒中、擲 20 一定命中而且爆擊 */
+int hit_need(const GameState *g, int attacker, int target, AttackKind kind);
 
 /* ---- 查詢（純函式） ---- */
 int seat_of_unit(int unit_id);
@@ -329,6 +319,7 @@ void round_scores(const GameState *g, int score[NUM_SEATS]);
 int kill_points(const GameState *g, int seat);
 extern const int KILL_VALUE[UNIT_TYPE_COUNT];
 #define HEAL_RANGE 3 /* 牧師治療的距離 */
+#define MARK_RANGE 5 /* 遊俠標記的距離（遊俠本身是近戰，標記另外算） */
 /* 總分 = 據點分（g->score）+ 擊殺分 */
 int total_score(const GameState *g, int seat);
 /* 傷害的最終值：加上各種加成後，再套用目標的減免（腐皮） */

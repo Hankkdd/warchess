@@ -263,7 +263,6 @@ int fmt_event(char *buf, size_t sz, const Event *e)
     case EV_END_ACT:  return put(buf, sz, "EV_END_ACT %u %d\n", s, e->unit);
     case EV_PASS:     return put(buf, sz, "EV_PASS %u\n", s);
     case EV_TIMEOUT:  return put(buf, sz, "EV_TIMEOUT %u %d\n", s, e->unit);
-    case EV_FUMBLE:   return put(buf, sz, "EV_FUMBLE %u %d %d %d %d\n", s, e->unit, e->aux, e->target, e->amount);
     case EV_KNOCK:
         return put(buf, sz, "EV_KNOCK %u %d %d %d %d %d %d\n", s, e->unit, e->x, e->y, e->aux, e->target, e->amount);
     case EV_ROUND:
@@ -473,10 +472,6 @@ static int parse_event(const Args *a, Event *e)
     if (strcmp(t, "EV_PASS") == 0) {
         e->type = EV_PASS;
         return a->argc == 2;
-    }
-    if (strcmp(t, "EV_FUMBLE") == 0) {
-        e->type = EV_FUMBLE;
-        return ints(a, 2, 4, (int *[]){&e->unit, &e->aux, &e->target, &e->amount});
     }
     if (strcmp(t, "EV_KNOCK") == 0) {
         e->type = EV_KNOCK;

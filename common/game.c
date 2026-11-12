@@ -9,81 +9,85 @@
 #define D(n, s, b) {n, s, b}
 #define NO_DICE {0, 0, 0}
 
-/*  name           label       faction        hp mv rng shoot  sdmg          melee mdmg          skill        passive  ctrl */
+/* 第三版規則：每個兵種只有一種基本攻擊（近戰或射擊），命中看 d20 + atk 對目標的 ac。
+ * 數值是 docs/rules_v3.md 的初稿；標「不用」的兵種已經不在陣容裡，留著是為了協定裡的名字還認得。
+ *  name             label       faction        hp  mv rng sh sdmg         me mdmg         skill       passive      ctrl atk ac */
 const UnitStats UNIT_STATS[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 29, 3, 3, 7, D(1, 6, 0), 5, D(2, 6, 2), SK_CHARGE, 0, 2},
-    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 11, 2, 6, 5, D(1, 6, 2), 10, D(1, 4, 0), SK_AIM, 0, 2},
-    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 13, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 1), SK_HEAL, 0, 2},
-    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 13, 4, 4, 8, D(1, 6, 1), 8, D(1, 6, 0), SK_MARK, 0, 2},
+    [U_SWORDSMAN]    = {"SWORDSMAN", "劍士", FAC_KINGDOM, 30, 3, 0, 0, NO_DICE, 1, D(1, 8, 3), SK_NONE, 0, 2, 6, 17},
+    [U_LONGBOW]      = {"LONGBOW", "長弓手", FAC_KINGDOM, 14, 3, 6, 1, D(1, 8, 2), 0, NO_DICE, SK_NONE, 0, 2, 6, 13},
+    [U_PRIEST]       = {"PRIEST", "牧師", FAC_KINGDOM, 16, 3, 0, 0, NO_DICE, 1, D(1, 6, 2), SK_HEAL, 0, 2, 4, 15},
+    [U_RANGER]       = {"RANGER", "遊俠", FAC_KINGDOM, 16, 4, 0, 0, NO_DICE, 1, D(2, 4, 2), SK_MARK, 0, 2, 5, 14},
 
-    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 30, 3, 3, 8, D(1, 6, 0), 6, D(1, 6, 2), SK_COMMAND, 0, 2},
-    [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 24, 2, 0, 0, NO_DICE, 7, D(1, 6, 0), SK_NONE, PA_SHIELDWALL, 2},
-    [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 14, 3, 5, 7, D(1, 6, 0), 11, D(1, 3, 0), SK_NONE, PA_VOLLEY, 2},
-    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "弩手", FAC_DWARF, 14, 3, 4, 8, D(1, 6, 0), 9, D(1, 4, 0), SK_NONE, 0, 2},
-    [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 18, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_CLEAVE, 2},
+    [U_DW_CAPTAIN]   = {"DW_CAPTAIN", "鐵衛隊長", FAC_DWARF, 30, 3, 0, 0, NO_DICE, 1, D(1, 10, 2), SK_COMMAND, 0, 2, 5, 16},
+    [U_DW_SHIELD]    = {"DW_SHIELD", "盾衛", FAC_DWARF, 26, 2, 0, 0, NO_DICE, 1, D(1, 6, 2), SK_NONE, 0, 2, 4, 18},
+    [U_DW_GUNNER]    = {"DW_GUNNER", "火銃手", FAC_DWARF, 14, 3, 5, 1, D(1, 12, 0), 0, NO_DICE, SK_NONE, 0, 1, 5, 13},
+    [U_DW_RUNESMITH] = {"DW_RUNESMITH", "符文匠", FAC_DWARF, 16, 3, 0, 0, NO_DICE, 1, D(1, 8, 0), SK_NONE, 0, 1, 4, 14},
+    [U_DW_BERSERKER] = {"DW_BERSERKER", "斧狂戰士", FAC_DWARF, 18, 4, 0, 0, NO_DICE, 1, D(1, 6, 1), SK_NONE, 0, 1, 5, 13}, /* 不用 */
 
-    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 27, 4, 3, 9, D(1, 4, 0), 6, D(1, 6, 3), SK_WARCRY, 0, 2},
-    [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 5, 4, 0, 0, NO_DICE, 0, NO_DICE, SK_EXPLODE, 0, 0},
-    [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 11, 3, 0, 0, NO_DICE, 7, D(1, 6, 1), SK_NONE, 0, 1},
-    [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 11, 3, 4, 8, D(1, 6, 0), 10, D(1, 4, 0), SK_NONE, PA_PIERCE, 1},
-    [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 22, 3, 0, 0, NO_DICE, 7, D(2, 4, 1), SK_NONE, PA_REGEN, 1},
-    [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 10, 3, 4, 9, D(1, 4, 0), 12, D(1, 3, 0), SK_FRENZY, 0, 1},
+    [U_GS_WARBOSS]   = {"GS_WARBOSS", "戰酋", FAC_GREENSKIN, 28, 4, 0, 0, NO_DICE, 1, D(1, 12, 2), SK_WARCRY, 0, 2, 6, 15},
+    [U_GS_GOBLIN]    = {"GS_GOBLIN", "自爆哥布林", FAC_GREENSKIN, 8, 4, 0, 0, NO_DICE, 1, D(1, 4, 1), SK_EXPLODE, 0, 0, 3, 11},
+    [U_GS_AXE]       = {"GS_AXE", "獸人斧手", FAC_GREENSKIN, 16, 4, 0, 0, NO_DICE, 1, D(1, 8, 2), SK_NONE, 0, 1, 4, 12},
+    [U_GS_SPEAR]     = {"GS_SPEAR", "投矛手", FAC_GREENSKIN, 11, 3, 4, 1, D(1, 6, 0), 0, NO_DICE, SK_NONE, 0, 1, 4, 12}, /* 不用 */
+    [U_GS_TROLL]     = {"GS_TROLL", "洞穴巨魔", FAC_GREENSKIN, 30, 3, 0, 0, NO_DICE, 1, D(2, 6, 3), SK_NONE, 0, 1, 5, 13},
+    [U_GS_SHAMAN]    = {"GS_SHAMAN", "薩滿", FAC_GREENSKIN, 14, 3, 4, 1, D(1, 8, 0), 0, NO_DICE, SK_NONE, 0, 1, 4, 12},
 
-    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病祭司", FAC_PLAGUE, 27, 3, 3, 9, D(1, 4, 0), 10, D(1, 4, 0), SK_SPREAD, 0, 2},
-    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 30, 2, 0, 0, NO_DICE, 7, D(2, 4, 0), SK_NONE, PA_PUSSKIN, 2},
-    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 16, 3, 0, 0, NO_DICE, 9, D(1, 4, 0), SK_NONE, PA_STENCH, 2},
-    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 13, 3, 6, 7, D(1, 4, 0), 12, D(1, 3, 0), SK_NONE, 0, 1},
-    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 13, 3, 3, 9, D(1, 4, 0), 11, D(1, 3, 0), SK_DRAIN, 0, 1},
-    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 13, 4, 0, 0, NO_DICE, 6, D(1, 6, 1), SK_NONE, PA_EXECUTE, 1},
+    [U_PL_PRIEST]    = {"PL_PRIEST", "疫病醫生", FAC_PLAGUE, 28, 3, 4, 1, D(1, 6, 0), 0, NO_DICE, SK_SPREAD, 0, 2, 4, 14},
+    [U_PL_HULK]      = {"PL_HULK", "腐屍巨漢", FAC_PLAGUE, 36, 2, 0, 0, NO_DICE, 1, D(2, 6, 2), SK_NONE, 0, 2, 5, 12},
+    [U_PL_BANNER]    = {"PL_BANNER", "瘟疫旗手", FAC_PLAGUE, 16, 3, 0, 0, NO_DICE, 1, D(1, 6, 0), SK_NONE, 0, 1, 4, 13}, /* 不用 */
+    [U_PL_ARCHER]    = {"PL_ARCHER", "毒箭手", FAC_PLAGUE, 13, 3, 6, 1, D(1, 6, 0), 0, NO_DICE, SK_NONE, 0, 1, 5, 12},
+    [U_PL_LEECH]     = {"PL_LEECH", "屍蛆術士", FAC_PLAGUE, 13, 3, 3, 1, D(1, 4, 0), 0, NO_DICE, SK_NONE, 0, 1, 4, 12}, /* 不用 */
+    [U_PL_ASSASSIN]  = {"PL_ASSASSIN", "骨刃刺客", FAC_PLAGUE, 14, 4, 0, 0, NO_DICE, 1, D(1, 6, 3), SK_NONE, PA_EXECUTE, 1, 6, 14},
 };
 
 /* 擊殺分：每個陣營全滅時對方拿到的總分都是 8，人少的陣營每名比較值錢。
  * 自爆哥布林是 0（它本來就是拿來犧牲的） */
 const int KILL_VALUE[UNIT_TYPE_COUNT] = {
     [U_SWORDSMAN] = 2,  [U_LONGBOW] = 2,     [U_PRIEST] = 2,       [U_RANGER] = 2,
-    [U_DW_CAPTAIN] = 2, [U_DW_SHIELD] = 2,   [U_DW_GUNNER] = 2,    [U_DW_RUNESMITH] = 1, [U_DW_BERSERKER] = 1,
+    [U_DW_CAPTAIN] = 2, [U_DW_SHIELD] = 2,   [U_DW_GUNNER] = 1,    [U_DW_RUNESMITH] = 1, [U_DW_BERSERKER] = 1,
     [U_GS_WARBOSS] = 2, [U_GS_GOBLIN] = 0,   [U_GS_AXE] = 1,       [U_GS_SPEAR] = 1,     [U_GS_TROLL] = 2,
     [U_GS_SHAMAN] = 1,  [U_PL_PRIEST] = 2,   [U_PL_HULK] = 2,      [U_PL_BANNER] = 1,    [U_PL_ARCHER] = 1,
     [U_PL_LEECH] = 1,   [U_PL_ASSASSIN] = 1,
 };
 
+/* 第三版第一階段：每個兵種先只有基本攻擊，技能在第二階段加入（docs/rules_v3.md）。
+ * 已經有、而且第三版也保留的技能先照舊能用。 */
 const char *const UNIT_DESC[UNIT_TYPE_COUNT] = {
-    [U_SWORDSMAN] = "衝鋒（技能，2 點）：移動力 +2 走到敵人旁邊，接一次近戰",
-    [U_LONGBOW] = "瞄準（技能，1 點）：這次啟動還沒移動才能用；之後不能移動，下一發射擊命運骰 +2",
-    [U_PRIEST] = "治療（技能，1 點）：3 格內的一名隊友回 1d6+2 血，並解除感染",
-    [U_RANGER] = "標記（技能，1 點）：射程內一名敵人到回合結束前，全隊攻擊它都取得優勢",
-    [U_DW_CAPTAIN] = "號令（技能，1 點）：相鄰隊友本回合下次攻擊命中門檻 −2、傷害 +2",
-    [U_DW_SHIELD] = "盾牆（被動）：相鄰的隊友被射擊時，射擊方劣勢",
-    [U_DW_GUNNER] = "齊射（被動）：同一次啟動的第二發射擊，命中門檻 −2",
-    [U_DW_RUNESMITH] = "沒有技能；射程中等的穩定火力",
-    [U_DW_BERSERKER] = "狂斧（被動）：近戰命中時，目標旁邊的另一名敵人也受 1 點傷害",
-    [U_GS_WARBOSS] = "戰嚎（技能，1 點，每回合一次）：2 格內的隊友本回合移動 +1",
-    [U_GS_GOBLIN] = "引爆（技能，1 點）：周圍 1 格（含斜角）所有單位受 1d6+2 傷害，連自己人也會炸到；自己陣亡。控制值 0",
-    [U_GS_AXE] = "沒有技能；吃綠皮的衝鋒加成（先移動再近戰，傷害 +2）",
-    [U_GS_SPEAR] = "穿刺（被動）：射擊無視掩體",
-    [U_GS_TROLL] = "再生（被動）：每次啟動開始時回 2 血",
-    [U_GS_SHAMAN] = "狂熱（技能，1 點，每回合一次）：2 格內的隊友（含自己）本回合下次攻擊傷害 +2",
-    [U_PL_PRIEST] = "散播（技能，1 點，每回合一次）：2 格內所有敵人感染",
-    [U_PL_HULK] = "膿皮（被動）：近戰攻擊它的敵人會被感染",
-    [U_PL_BANNER] = "腐臭（被動）：2 格內的敵人命中門檻 +2",
-    [U_PL_ARCHER] = "沒有技能；射程長，打中就讓目標感染",
-    [U_PL_LEECH] = "汲取（技能，1 點）：射程內一名感染的敵人受 1d4+1 傷害，自己或相鄰隊友裡缺血最多的回等量的血",
-    [U_PL_ASSASSIN] = "處決（被動）：攻擊感染的目標，傷害 +2",
+    [U_SWORDSMAN] = "指揮官。高護甲的近戰主力；盾擊、嘲諷之後加入",
+    [U_LONGBOW] = "長射程輸出；超過射程一半時劣勢。火焰箭、穿透箭之後加入",
+    [U_PRIEST] = "治療（技能，1 點）：3 格內的一名隊友回 1d6+2 血，並解除感染。聖光之後加入",
+    [U_RANGER] = "標記（技能，1 點）：5 格內一名敵人到回合結束前，全隊攻擊它都取得優勢。翻滾之後加入",
+    [U_DW_CAPTAIN] = "指揮官。號令（技能，1 點）：相鄰隊友本回合下次攻擊命中 +2、傷害 +2。震地之後加入",
+    [U_DW_SHIELD] = "護甲最高的坦克，擋在前面。盾牆、守備之後加入",
+    [U_DW_GUNNER] = "一發傷害很高（1d12）。爆破彈、散彈之後加入",
+    [U_DW_RUNESMITH] = "冰霜符文、雷擊符文之後加入（配合水面）",
+    [U_DW_BERSERKER] = "（第三版不在陣容裡）",
+    [U_GS_WARBOSS] = "指揮官。戰嚎（技能，1 點，每回合一次）：2 格內的隊友本回合移動 +1。蠻衝之後加入",
+    [U_GS_GOBLIN] = "引爆（技能，1 點）：周圍 1 格（含斜角）所有單位受 1d6+2 傷害，連自己人也會炸到；自己陣亡",
+    [U_GS_AXE] = "便宜的近戰雜兵，靠圍毆提高命中。擲斧、狂暴之後加入",
+    [U_GS_SPEAR] = "（第三版不在陣容裡）",
+    [U_GS_TROLL] = "血厚、傷害高的近戰。擲石、抓扔之後加入",
+    [U_GS_SHAMAN] = "遠程法術。綠火球、閃電鏈之後加入",
+    [U_PL_PRIEST] = "指揮官。散播（技能，1 點，每回合一次）：2 格內所有敵人感染。腐化治療之後加入",
+    [U_PL_HULK] = "血量最多的肉盾。嘔吐、吞噬之後加入",
+    [U_PL_BANNER] = "（第三版不在陣容裡）",
+    [U_PL_ARCHER] = "長射程，打中就感染。毒雨、定身箭之後加入",
+    [U_PL_LEECH] = "（第三版不在陣容裡）",
+    [U_PL_ASSASSIN] = "處決（被動）：攻擊感染的目標，傷害 +2。潛行、背刺之後加入",
 };
 
 const char *const FACTION_DESC[FACTION_COUNT] = {
-    [FAC_KINGDOM] = "王國遊騎隊：4 名精英，每人一個專屬技能；聖甲（受到的攻擊傷害 −1，最少 1）",
-    [FAC_DWARF] = "矮人鐵衛：連擊（一次啟動可以射擊兩次或近戰兩次）",
-    [FAC_GREENSKIN] = "綠皮戰幫：怒氣（每次啟動的第一次攻擊擲出大失誤，自動重擲一次）、衝鋒（先移動再近戰，傷害 +2）",
-    [FAC_PLAGUE] = "腐沼教團：感染（打中就感染：受到的攻擊傷害 +2，治療才會解除）、腐皮（單次 3 點以上的傷害減 1）",
+    [FAC_KINGDOM] = "王國遊騎隊：4 名精英；聖甲（受到的傷害 −1，最少 1）",
+    [FAC_DWARF] = "矮人鐵衛：高護甲；頑強（之後的擊退技能推矮人時距離 −1）",
+    [FAC_GREENSKIN] = "綠皮戰幫：8 人；圍毆（目標身邊每多一名其他綠皮，命中 +1，最多 +2）",
+    [FAC_PLAGUE] = "腐沼教團：感染（打中就感染：受到的攻擊傷害 +2，治療才會解除）",
 };
 
 const FactionInfo FACTIONS[FACTION_COUNT] = {
     [FAC_KINGDOM] = {"KINGDOM", "王國遊騎隊", 4, {U_SWORDSMAN, U_LONGBOW, U_PRIEST, U_RANGER}},
-    [FAC_DWARF] = {"DWARF", "矮人鐵衛", 5, {U_DW_SHIELD, U_DW_CAPTAIN, U_DW_GUNNER, U_DW_RUNESMITH, U_DW_BERSERKER}},
+    [FAC_DWARF] = {"DWARF", "矮人鐵衛", 5, {U_DW_SHIELD, U_DW_CAPTAIN, U_DW_SHIELD, U_DW_GUNNER, U_DW_RUNESMITH}},
     [FAC_GREENSKIN] = {"GREENSKIN", "綠皮戰幫", 8,
-                       {U_GS_WARBOSS, U_GS_AXE, U_GS_AXE, U_GS_TROLL, U_GS_GOBLIN, U_GS_GOBLIN, U_GS_SPEAR, U_GS_SHAMAN}},
-    [FAC_PLAGUE] = {"PLAGUE", "腐沼教團", 6, {U_PL_HULK, U_PL_PRIEST, U_PL_BANNER, U_PL_ASSASSIN, U_PL_ARCHER, U_PL_LEECH}},
+                       {U_GS_WARBOSS, U_GS_AXE, U_GS_AXE, U_GS_TROLL, U_GS_GOBLIN, U_GS_GOBLIN, U_GS_AXE, U_GS_SHAMAN}},
+    [FAC_PLAGUE] = {"PLAGUE", "腐沼教團", 6, {U_PL_HULK, U_PL_PRIEST, U_PL_ASSASSIN, U_PL_ASSASSIN, U_PL_ARCHER, U_PL_ARCHER}},
 };
 
 const Dice HEAL_DICE = {1, 6, 2};
@@ -395,7 +399,9 @@ int move_cost(const GameState *g, int unit, int tx, int ty)
 
 int attack_limit(const GameState *g, int unit)
 {
-    return faction_of(g, unit) == FAC_DWARF ? 2 : 1; /* 連擊 */
+    (void)g;
+    (void)unit;
+    return 1; /* 第三版：一次啟動只能攻擊一次 */
 }
 
 int can_activate_any(const GameState *g, int seat)
@@ -462,52 +468,36 @@ int objective_owner(const GameState *g, int i)
     return c[0] > c[1] ? 0 : c[1] > c[0] ? 1 : -1;
 }
 
-/* 有沒有 passive 能力的友軍（seat 一方、不含 except）在 (x,y) 的 range 以內 */
-static int ally_with_passive_near(const GameState *g, int seat, int passive, int x, int y, int range, int except)
+/* 綠皮圍毆：目標身邊每多一名其他綠皮（不含攻擊者），命中 +1，最多 +2 */
+static int gang_bonus(const GameState *g, int attacker, int target)
 {
-    for (int i = seat * UNITS_PER_SEAT; i < (seat + 1) * UNITS_PER_SEAT; i++) {
-        const Unit *u = &g->units[i];
-        if (i != except && unit_alive(u) && (stats_of(u)->passive & passive) && distance(u->x, u->y, x, y) <= range)
-            return 1;
-    }
-    return 0;
-}
-
-int fate_bonus(const GameState *g, int attacker, int target, AttackKind kind)
-{
-    const Unit *a = &g->units[attacker];
-    const Unit *t = &g->units[target];
-    const UnitStats *s = stats_of(a);
-    /* 兵種原本的命中門檻換算成擅不擅長：6 以下 +1、11 以上 −1 */
-    int need = kind == ATK_SHOOT ? s->shoot_need : s->melee_need;
-    int b = need <= 6 ? 1 : need >= 11 ? -1 : 0;
-    if (kind == ATK_SHOOT && distance(a->x, a->y, t->x, t->y) >= 4)
-        b -= 1; /* 遠距離 */
-    if (ally_with_passive_near(g, t->owner_seat, PA_STENCH, a->x, a->y, 2, -1))
-        b -= 1; /* 腐臭 */
-    if (a->buff_need < 0)
-        b += 1; /* 號令 */
-    if (kind == ATK_SHOOT && g->aimed && g->active_unit == attacker)
-        b += 2; /* 瞄準 */
-    if (kind == ATK_SHOOT && (s->passive & PA_VOLLEY) && g->active_unit == attacker && g->shots >= 1)
-        b += 1; /* 齊射 */
-    return b > 2 ? 2 : b < -2 ? -2 : b;
-}
-
-int fate_damage(int fate, int rolled)
-{
-    if (fate <= 1)
+    if (faction_of(g, attacker) != FAC_GREENSKIN)
         return 0;
-    if (fate >= 6)
-        return rolled + (rolled + 1) / 2; /* 爆擊 ×1.5 */
-    if (fate >= 4)
-        return rolled + (rolled + 3) / 4; /* 重擊 ×1.25 */
-    return rolled;
+    const Unit *t = &g->units[target];
+    int n = 0;
+    for (int i = 0; i < NUM_UNITS; i++) {
+        const Unit *u = &g->units[i];
+        if (i != attacker && unit_alive(u) && u->owner_seat == g->units[attacker].owner_seat &&
+            distance(u->x, u->y, t->x, t->y) == 1)
+            n++;
+    }
+    return n > 2 ? 2 : n;
 }
 
-const char *fate_name(int fate)
+int attack_bonus(const GameState *g, int attacker, int target, AttackKind kind)
 {
-    return fate <= 1 ? "大失誤" : fate >= 6 ? "爆擊" : fate >= 4 ? "重擊" : "普通";
+    (void)kind;
+    const Unit *a = &g->units[attacker];
+    int b = stats_of(a)->atk + gang_bonus(g, attacker, target);
+    if (a->buff_need < 0)
+        b += 2; /* 號令 */
+    return b;
+}
+
+int hit_need(const GameState *g, int attacker, int target, AttackKind kind)
+{
+    int need = stats_of(&g->units[target])->ac - attack_bonus(g, attacker, target, kind);
+    return need < 2 ? 2 : need > 20 ? 20 : need; /* 擲 1 一定沒中、擲 20 一定命中 */
 }
 
 int is_commander(UnitType t)
@@ -531,28 +521,25 @@ int attack_mode(const GameState *g, int attacker, int target, AttackKind kind)
     if (t->marked)
         mode++; /* 標記：優勢 */
     if (kind == ATK_SHOOT) {
-        int cover = tile_is_cover(g, t->x, t->y) && !(stats_of(a)->passive & PA_PIERCE);
-        int shield = ally_with_passive_near(g, t->owner_seat, PA_SHIELDWALL, t->x, t->y, 1, target);
-        if (cover || shield)
-            mode--; /* 掩體或盾牆：劣勢（兩個都有也只算一次） */
+        if (tile_is_cover(g, t->x, t->y))
+            mode--; /* 掩體：劣勢 */
+        if (distance(a->x, a->y, t->x, t->y) * 2 > stats_of(a)->range)
+            mode--; /* 超過射程一半：劣勢 */
     }
     return mode > 1 ? 1 : mode < -1 ? -1 : mode;
 }
 
 int final_damage(const GameState *g, int attacker, int target, AttackKind kind, int rolled)
 {
+    (void)kind;
     const Unit *a = &g->units[attacker];
     const Unit *t = &g->units[target];
     int d = rolled;
-    if (kind == ATK_MELEE && faction_of(g, attacker) == FAC_GREENSKIN && g->moved && g->active_unit == attacker)
-        d += 2; /* 綠皮衝鋒 */
     if ((stats_of(a)->passive & PA_EXECUTE) && t->infected)
         d += 2; /* 處決 */
     d += a->buff_dmg; /* 號令、狂熱 */
     if (t->infected)
         d += 2; /* 感染：受到的攻擊傷害 +2 */
-    if (faction_of(g, target) == FAC_PLAGUE && d >= 3)
-        d -= 1; /* 腐皮 */
     if (faction_of(g, target) == FAC_KINGDOM && d > 1)
         d -= 1; /* 聖甲：受到的攻擊傷害 −1，最少 1 */
     return d;
@@ -768,7 +755,7 @@ ErrCode validate_mark(const GameState *g, int seat, int unit, int target)
         return E_BAD_STATE;
     if (!is_enemy(g, seat, target) || g->units[target].marked)
         return E_BAD_TARGET;
-    if (unit_dist(g, unit, target) > s->range)
+    if (unit_dist(g, unit, target) > MARK_RANGE)
         return E_OUT_OF_RANGE;
     return OK;
 }
@@ -1024,14 +1011,6 @@ void apply_event(GameState *g, const Event *ev)
         g->active_unit = ev->unit; /* 還沒選人時，等於這名隊員啟動後馬上結束 */
         finish_activation(g);
         break;
-    case EV_FUMBLE:
-        if (ev->target >= 0 && ev->amount > 0)
-            hurt(&g->units[ev->target], ev->amount);
-        /* 滑倒、武器脫手、或出糗的人自己倒下：這次行動直接結束 */
-        if (g->active_unit == ev->unit &&
-            (ev->aux == FUMBLE_SLIP || ev->aux == FUMBLE_THROW || !unit_alive(&g->units[ev->unit])))
-            finish_activation(g);
-        break;
     case EV_KNOCK: {
         Unit *u = &g->units[ev->unit];
         u->x = ev->x; /* 撞到東西時是停下來的那一格 */
@@ -1081,13 +1060,5 @@ void apply_event(GameState *g, const Event *ev)
     if (!g->over && g->active_unit == -1 && !can_activate_any(g, g->turn_seat) &&
         can_activate_any(g, 1 - g->turn_seat))
         start_turn(g, 1 - g->turn_seat);
-    /* 後面還有事件要來嗎（規則跟 server 的 attack_followup 一樣）：
-     * 攻擊大失誤 → 糗事；命運值 5、6 而且目標還活著 → 擊飛；
-     * 滑倒而且人還活著 → 滑一格；打到隊友而且隊友還活著 → 隊友被打飛 */
-    if (ev->type == EV_ATTACK || ev->type == EV_CHARGE)
-        g->followup = !ev->hit || (ev->need >= 5 && unit_alive(&g->units[ev->target]));
-    else if (ev->type == EV_FUMBLE)
-        g->followup = (ev->aux == FUMBLE_SLIP && unit_alive(&g->units[ev->unit])) ||
-                      (ev->aux == FUMBLE_ALLY && ev->target >= 0 && unit_alive(&g->units[ev->target]));
     g->last_seq = ev->seq;
 }

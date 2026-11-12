@@ -143,60 +143,58 @@ static void test_move(void)
 
 static void test_attack_limits(void)
 {
-    /* 一次啟動射擊最多一次；矮人連擊兩次 */
+    /* 第三版：每個兵種只有一種基本攻擊，一次啟動只能攻擊一次 */
     GameState g = setup(FAC_KINGDOM, FAC_DWARF);
+    CHECK(g.units[11].type == U_DW_GUNNER);
     place(&g, 1, 5, 2);
-    place(&g, 10, 8, 2); /* 長弓手對火銃手，距離 3 */
+    place(&g, 11, 8, 2); /* 長弓手對火銃手，距離 3 */
+    place(&g, 0, 7, 2);  /* 劍士貼著火銃手 */
     activate(&g, 1);
-    CHECK(validate_shoot(&g, 0, 1, 10) == OK);
-    apply(&g, (Event){.type = EV_ATTACK, .unit = 1, .target = 10, .kind = ATK_SHOOT, .splash = -1});
+    CHECK(validate_melee(&g, 0, 1, 11) == E_BAD_STATE); /* 長弓手不能近戰 */
+    CHECK(validate_shoot(&g, 0, 1, 11) == OK);
+    apply(&g, (Event){.type = EV_ATTACK, .unit = 1, .target = 11, .kind = ATK_SHOOT, .splash = -1});
     CHECK(g.shots == 1 && g.ap == 1);
-    CHECK(validate_shoot(&g, 0, 1, 10) == E_BAD_STATE);
+    CHECK(validate_shoot(&g, 0, 1, 11) == E_BAD_STATE);
     end_act(&g, 1);
 
-    activate(&g, 10);
-    CHECK(attack_limit(&g, 10) == 2);
-    int first = fate_bonus(&g, 10, 1, ATK_SHOOT);
-    apply(&g, (Event){.type = EV_ATTACK, .unit = 10, .target = 1, .kind = ATK_SHOOT, .splash = -1});
-    CHECK(validate_shoot(&g, 1, 10, 1) == OK);
-    CHECK(fate_bonus(&g, 10, 1, ATK_SHOOT) == first + 1); /* 齊射：第二發命運骰 +1 */
+    activate(&g, 11);
+    CHECK(attack_limit(&g, 11) == 1);
+    apply(&g, (Event){.type = EV_ATTACK, .unit = 11, .target = 0, .kind = ATK_SHOOT, .splash = -1});
+    CHECK(validate_shoot(&g, 1, 11, 0) == E_BAD_STATE);
+    end_act(&g, 11);
+    g.turn_seat = 0; /* 矮人這一輪還能再動，直接切回王國測劍士 */
+    activate(&g, 0);
+    CHECK(validate_shoot(&g, 0, 0, 11) == E_BAD_STATE); /* 劍士不能射擊 */
+    CHECK(validate_melee(&g, 0, 0, 11) == OK);
 }
 
 static void test_attack_modifiers(void)
 {
-    /* 掩體、盾牆、穿刺、標記 */
-    GameState g = setup(FAC_GREENSKIN, FAC_DWARF);
-    place(&g, 6, 5, 2);  /* 投矛手（席位 0 第 7 名） */
-    place(&g, 10, 8, 3); /* 火銃手站森林 */
-    place(&g, 8, 9, 0);  /* 盾衛先放遠 */
-    CHECK(g.units[6].type == U_GS_SPEAR);
-    activate(&g, 6);
+    /* 掩體：射擊站在森林、山地的目標劣勢；近戰不受影響 */
+    GameState g = setup(FAC_KINGDOM, FAC_DWARF);
+    place(&g, 1, 6, 2);
+    place(&g, 11, 8, 3); /* 火銃手站森林，距離 3（剛好一半，不算遠） */
+    activate(&g, 1);
     CHECK(tile_is_cover(&g, 8, 3));
-    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == 0); /* 穿刺無視掩體 */
-    place(&g, 8, 9, 3);                            /* 盾衛站到旁邊 */
-    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == -1); /* 盾牆：劣勢 */
-    g.units[10].marked = 1;
-    CHECK(attack_mode(&g, 6, 10, ATK_SHOOT) == 0); /* 標記抵銷 */
+    CHECK(attack_mode(&g, 1, 11, ATK_SHOOT) == -1);
+    g.units[11].marked = 1;
+    CHECK(attack_mode(&g, 1, 11, ATK_SHOOT) == 0); /* 標記抵銷 */
+    CHECK(attack_mode(&g, 1, 11, ATK_MELEE) == 1);  /* 近戰沒有掩體劣勢，只剩標記的優勢 */
 
-    /* 腐臭：攻擊者在敵方旗手 2 格內，命運骰 −1 */
-    GameState p = setup(FAC_KINGDOM, FAC_PLAGUE);
-    CHECK(p.units[10].type == U_PL_BANNER && p.units[11].type == U_PL_ASSASSIN);
-    place(&p, 0, 5, 1);
-    place(&p, 11, 6, 1);
-    place(&p, 10, 9, 8);
-    int far = fate_bonus(&p, 0, 11, ATK_MELEE);
-    place(&p, 10, 5, 3);
-    CHECK(fate_bonus(&p, 0, 11, ATK_MELEE) == far - 1);
+    /* 號令：命中 +2 */
+    GameState d = setup(FAC_DWARF, FAC_KINGDOM);
+    int before = attack_bonus(&d, 0, 8, ATK_MELEE);
+    d.units[0].buff_need = -2;
+    CHECK(attack_bonus(&d, 0, 8, ATK_MELEE) == before + 2);
 }
 
 static void test_damage_rules(void)
 {
     GameState g = setup(FAC_GREENSKIN, FAC_PLAGUE);
-    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 4); /* 腐皮：3 以上減 1 */
-    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 2) == 2);
+    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 5); /* 第三版沒有腐皮、沒有綠皮衝鋒加傷 */
     activate(&g, 1);
     g.moved = 1;
-    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 5 + 2 - 1); /* 綠皮衝鋒 */
+    CHECK(final_damage(&g, 1, 8, ATK_MELEE, 5) == 5);
 
     GameState p = setup(FAC_PLAGUE, FAC_KINGDOM);
     CHECK(p.units[3].type == U_PL_ASSASSIN);
@@ -216,15 +214,6 @@ static void test_damage_rules(void)
     CHECK(d.units[4].buff_need == -2 && d.units[4].buff_dmg == 2); /* 號令：門檻 −2、傷害 +2 */
     CHECK(final_damage(&d, 4, 8, ATK_MELEE, 2) == 3); /* 號令 +2、聖甲 −1 */
 
-    GameState f = setup(FAC_GREENSKIN, FAC_KINGDOM);
-    CHECK(f.units[7].type == U_GS_SHAMAN);
-    place(&f, 7, 5, 2);
-    place(&f, 1, 6, 3);  /* 2 格內 */
-    place(&f, 2, 9, 2);  /* 太遠 */
-    activate(&f, 7);
-    apply(&f, (Event){.type = EV_SKILL, .unit = 7, .target = -1, .aux = -1, .splash = -1});
-    CHECK(f.units[7].buff_dmg == 2 && f.units[1].buff_dmg == 2 && f.units[2].buff_dmg == 0); /* 狂熱 */
-    CHECK(f.units[7].skill_used && validate_skill(&f, 0, 7, -1) == E_ALREADY_DONE);
 }
 
 static void test_turn_order(void)
@@ -263,11 +252,11 @@ static void test_infection_and_heal(void)
     place(&g, 8, 9, 2);
     activate(&g, 4);
     apply(&g, (Event){.type = EV_ATTACK, .unit = 4, .target = 8, .kind = ATK_SHOOT, .hit = 1, .dmg = 2, .splash = -1});
-    CHECK(g.units[8].infected && g.units[8].hp == 27); /* 劍士是指揮官，29 血 */
+    CHECK(g.units[8].infected && g.units[8].hp == 28); /* 劍士是指揮官，30 血 */
     CHECK(g.turn_seat == 0); /* 還剩 1 點，換人要等結束 */
     end_act(&g, 4);
     activate(&g, 8);
-    CHECK(g.units[8].hp == 27); /* 啟動時不再扣血 */
+    CHECK(g.units[8].hp == 28); /* 啟動時不再扣血 */
 
     GameState k = setup(FAC_KINGDOM, FAC_PLAGUE);
     place(&k, 2, 1, 4);
@@ -278,13 +267,6 @@ static void test_infection_and_heal(void)
     apply(&k, (Event){.type = EV_HEAL, .unit = 2, .target = 0, .amount = 3, .splash = -1});
     CHECK(!k.units[0].infected);
 
-    GameState h = setup(FAC_KINGDOM, FAC_PLAGUE);
-    CHECK(h.units[8].type == U_PL_HULK);
-    place(&h, 0, 5, 2);
-    place(&h, 8, 6, 2);
-    activate(&h, 0);
-    apply(&h, (Event){.type = EV_ATTACK, .unit = 0, .target = 8, .kind = ATK_MELEE, .hit = 0, .splash = -1});
-    CHECK(h.units[0].infected); /* 膿皮 */
 }
 
 static void test_skills(void)
@@ -532,78 +514,71 @@ static void test_match_basics(void)
     CHECK(rounds == 1 && passes == 0);
 }
 
-static void test_match_rage(void)
+static void test_gang_up(void)
 {
-    /* 綠皮怒氣：每次啟動的第一次攻擊擲出大失誤，自動重擲一次 */
+    /* 綠皮圍毆：目標身邊每多一名其他綠皮，命中 +1，最多 +2 */
+    GameState g = setup(FAC_GREENSKIN, FAC_KINGDOM);
+    CHECK(g.units[1].type == U_GS_AXE && g.units[2].type == U_GS_AXE && g.units[6].type == U_GS_AXE);
+    place(&g, 1, 5, 2);
+    place(&g, 8, 6, 2);
+    int base = attack_bonus(&g, 1, 8, ATK_MELEE);
+    CHECK(base == UNIT_STATS[U_GS_AXE].atk);
+    place(&g, 2, 7, 2);
+    CHECK(attack_bonus(&g, 1, 8, ATK_MELEE) == base + 1);
+    place(&g, 6, 6, 3);
+    place(&g, 0, 6, 1);
+    CHECK(attack_bonus(&g, 1, 8, ATK_MELEE) == base + 2); /* 三名也只 +2 */
+    CHECK(hit_need(&g, 1, 8, ATK_MELEE) == UNIT_STATS[U_SWORDSMAN].ac - base - 2);
+}
+
+static void test_d20_attack(void)
+{
     Map map = test_map();
     Match m;
     EventList out;
-    RollSeq rs = {{1, 5, 3}, 3, 0}; /* 擲 1（斧手近戰沒有修正 → 大失誤）→ 重擲 5 重擊；傷害骰 3 */
-    match_start(&m, &map, FAC_GREENSKIN, FAC_KINGDOM, roll_seq, &rs);
-    CHECK(m.g.units[1].type == U_GS_AXE);
-    place(&m.g, 1, 5, 2);
-    place(&m.g, 8, 6, 2);
-    Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
-    match_command(&m, 0, &c, &out);
-    c = cmd(CMD_MELEE, 1, 8, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].roll == 1 && out.ev[0].reroll == 5 && out.ev[0].hit && out.ev[0].need == 5);
-    /* 斧手 1d6+1 擲 3 → 4，重擊 ×1.25 → 5，劍士聖甲 −1 → 4 */
-    CHECK(out.ev[0].dmg == 4);
-}
-
-/* 找一格河流：左邊一格是平地（目標站這裡）、再左邊能站人（攻擊者站這裡）；擊退掉河的測試用 */
-static int river_spot(const Map *mp, int *rx, int *ry)
-{
-    for (int y = 0; y < MAP_H; y++)
-        for (int x = 2; x < MAP_W; x++)
-            if (mp->tiles[y][x] == TILE_RIVER && mp->tiles[y][x - 1] == TILE_PLAIN &&
-                (mp->tiles[y][x - 2] == TILE_PLAIN || mp->tiles[y][x - 2] == TILE_FOREST)) {
-                *rx = x;
-                *ry = y;
-                return 1;
-            }
-    return 0;
-}
-
-static void test_fate_dice(void)
-{
-    CHECK(fate_damage(1, 5) == 0 && fate_damage(2, 5) == 5 && fate_damage(3, 5) == 5);
-    CHECK(fate_damage(4, 5) == 7 && fate_damage(5, 4) == 5 && fate_damage(6, 5) == 8);
-    CHECK(strcmp(fate_name(1), "大失誤") == 0 && strcmp(fate_name(6), "爆擊") == 0);
-
-    Map map = test_map();
-    Match m;
-    EventList out;
-    /* 大失誤 → 滑倒：長弓手近戰（門檻 10 → 修正 0）擲 1，糗事骰 1 = 滑倒，方向骰 2 = 往左滑 */
-    RollSeq rs = {{1, 1, 2}, 3, 0};
+    /* 長弓手射擊相鄰的盾衛：AC 18 − 攻擊 +6 → 要擲 12；擲 12 命中、傷害 1d8+2 擲 5 → 7，盾衛沒有減傷 */
+    RollSeq rs = {{12, 5}, 2, 0};
     match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_seq, &rs);
+    CHECK(m.g.units[8].type == U_DW_SHIELD);
     place(&m.g, 1, 5, 2);
     place(&m.g, 8, 6, 2);
-    int hp = m.g.units[1].hp;
     Cmd c = cmd(CMD_ACTIVATE, 1, 0, 0);
     match_command(&m, 0, &c, &out);
-    c = cmd(CMD_MELEE, 1, 8, 0);
+    c = cmd(CMD_SHOOT, 1, 8, 0);
     CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.n >= 2 && !out.ev[0].hit && out.ev[1].type == EV_FUMBLE && out.ev[1].aux == FUMBLE_SLIP);
-    CHECK(m.g.units[1].hp == hp - FUMBLE_SLIP_DAMAGE && m.g.active_unit == -1); /* 滑倒：行動直接結束 */
-    CHECK(out.ev[2].type == EV_KNOCK && m.g.units[1].x == 4); /* 往左滑了一格 */
-    CHECK(m.g.units[8].hp == UNIT_STATS[U_DW_SHIELD].max_hp);
+    CHECK(out.ev[0].need == 12 && out.ev[0].hit && out.ev[0].dmg == 7);
 
-    /* 爆擊 → 擊退：目標被推進河裡淘汰 */
-    int rx, ry;
-    CHECK(river_spot(&map, &rx, &ry));
-    int six = 6;
-    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_fixed, &six);
-    place(&m.g, 0, rx - 2, ry);
-    place(&m.g, 8, rx - 1, ry);
-    m.g.units[8].hp = 99;
+    /* 擲 1 一定沒中 */
+    RollSeq miss = {{1}, 1, 0};
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_seq, &miss);
+    place(&m.g, 0, 5, 2);
+    place(&m.g, 8, 6, 2);
+    m.g.units[0].buff_need = -40; /* 加值再高也一樣 */
     c = cmd(CMD_ACTIVATE, 0, 0, 0);
     match_command(&m, 0, &c, &out);
     c = cmd(CMD_MELEE, 0, 8, 0);
-    CHECK(match_command(&m, 0, &c, &out) == OK);
-    CHECK(out.ev[0].need == 6 && out.ev[1].type == EV_KNOCK && out.ev[1].aux == KNOCK_DROWN);
-    CHECK(!unit_alive(&m.g.units[8]) && m.g.units[8].x == rx);
+    CHECK(match_command(&m, 0, &c, &out) == OK && !out.ev[0].hit);
+
+    /* 擲 20 一定命中而且爆擊：傷害骰擲兩次，加值只算一次。劍士 1d8+3：擲 4、6 → 4+3+6 = 13 */
+    RollSeq crit = {{20, 4, 6}, 3, 0};
+    match_start(&m, &map, FAC_KINGDOM, FAC_DWARF, roll_seq, &crit);
+    place(&m.g, 0, 5, 2);
+    place(&m.g, 8, 6, 2);
+    c = cmd(CMD_ACTIVATE, 0, 0, 0);
+    match_command(&m, 0, &c, &out);
+    c = cmd(CMD_MELEE, 0, 8, 0);
+    CHECK(match_command(&m, 0, &c, &out) == OK && out.ev[0].hit && out.ev[0].dmg == 13);
+
+    /* 遠距離（超過射程一半）劣勢：擲兩顆取低 */
+    GameState g = setup(FAC_KINGDOM, FAC_DWARF);
+    place(&g, 1, 1, 2);
+    place(&g, 8, 4, 2); /* 距離 3：剛好一半，不算 */
+    activate(&g, 1);
+    CHECK(attack_mode(&g, 1, 8, ATK_SHOOT) == 0);
+    place(&g, 8, 5, 2); /* 距離 4 */
+    CHECK(attack_mode(&g, 1, 8, ATK_SHOOT) == -1);
+    g.units[8].marked = 1; /* 標記抵銷 */
+    CHECK(attack_mode(&g, 1, 8, ATK_SHOOT) == 0);
 }
 
 static void test_decapitation(void)
@@ -611,9 +586,9 @@ static void test_decapitation(void)
     Map map = test_map();
     Match m;
     EventList out;
-    int three = 3;
+    int fifteen = 15; /* 長弓手 +6 對劍士 AC 17：要擲 11，15 命中 */
     for (int md = 0; md < MODE_COUNT; md++) {
-        match_start(&m, &map, FAC_KINGDOM, FAC_KINGDOM, roll_fixed, &three);
+        match_start(&m, &map, FAC_KINGDOM, FAC_KINGDOM, roll_fixed, &fifteen);
         m.g.mode = (GameMode)md;
         CHECK(commander_of(&m.g, 1) == 8 && is_commander(m.g.units[8].type));
         place(&m.g, 1, 5, 2);
@@ -729,8 +704,8 @@ int main(void)
     test_snapshot_roundtrip();
     test_kill_points();
     test_match_basics();
-    test_match_rage();
-    test_fate_dice();
+    test_gang_up();
+    test_d20_attack();
     test_decapitation();
     test_match_forfeit();
     test_full_games();
