@@ -167,6 +167,7 @@ static void load_fonts(const char *want_cjk)
         "assets/font_cjk.ttf",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf",
+        "/mnt/c/Windows/Fonts/NotoSansTC-VF.ttf",
         "/mnt/c/Windows/Fonts/kaiu.ttf", /* WSL：Windows 的標楷體 */
     };
     const char *latin_list[] = {
