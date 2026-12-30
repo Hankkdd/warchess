@@ -1,0 +1,15 @@
+{
+  "character_id": "a8f57a6c-7975-4a54-8733-d991457bc870",
+  "description": "a fat round dwarf shield guard with a big belly, long braided brown beard, steel helmet, steel armor, bright magenta tabard, carrying an ENORMOUS rectangular steel tower shield as tall as his whole body that covers most of him, very short and very wide",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.3,
+    "arms_length": 0.85,
+    "legs_length": 0.55,
+    "shoulder_width": 1.6,
+    "hip_width": 1.7
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "character_id": "08179ee8-0b62-42fb-928f-c70e941afa26",
+  "description": "a small sneaky goblin sapper, yellow-green skin, huge pointy ears, crazy grin, bright magenta rags, carrying a big round black bomb with a lit sparking fuse on his back, gritty realistic dark fantasy style, detailed shading, menacing",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "custom",
+    "head_size": 1.4,
+    "arms_length": 1.0,
+    "legs_length": 0.8,
+    "shoulder_width": 0.9,
+    "hip_width": 0.9
+  }
+}

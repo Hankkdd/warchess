@@ -27,6 +27,53 @@ Nov 10, 2026 · @Hankdd
 
 規則只寫一份：「這個動作合不合法」和「事件套用後狀態變成怎樣」都在共用模組裡，client 和 server 各自編譯進去。只有擲骰寫在 server，因為它是唯一不能讓 client 自己決定的東西。網路部分依規定全部用 C；顯示層打算用 raylib，只用它畫圖、不用它的網路功能。
 
+## 遊戲規則
+
+照第二次 review 投影片的玩法。投影片沒寫的數值與細節在這裡定下，之後調平衡改 `common/game.c` 的 `UNIT_STATS` 就好。
+
+**小隊**：每席突擊兵、狙擊手、醫療兵、偵察兵各一名。
+
+狙擊手原本是射程 7、1d6+2，試玩時瞄準後幾乎一發打死一名（平均 11 點），改成射程 6、1d4+1（瞄準後平均 7 點）。
+
+| 職業 | 生命 | 移動 | 射程 | 射擊門檻／傷害 | 近戰門檻／傷害 | 技能 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 突擊兵 | 12 | 3 | 3 | 8／1d6 | 6／2d6 | 衝鋒 |
+| 狙擊手 | 7 | 2 | 6 | 6／1d4+1 | 12／1d3 | 瞄準 |
+| 醫療兵 | 8 | 3 | 4 | 9／1d4 | 12／1d3 | 治療 |
+| 偵察兵 | 8 | 5 | 4 | 9／1d6 | 10／1d4 | 標記 |
+
+**行動**：每次啟動 2 點行動點，以下動作各花 1 點；行動點用完自動結束，也可以提前結束。
+
+- **移動**：一次可以走到移動力以內的任何格子。花費照地形算，其他單位會擋路；`MOVE` 只帶目的地，server 和 client 用同一個最短路徑函式算花費
+- **射擊**：距離 ≤ 射程，門檻 = 射擊門檻 + 距離 ÷ 2
+- **近戰**：目標要相鄰，門檻固定
+- **技能**：
+  - 衝鋒（突擊兵）：用掉整次啟動（2 點），移動力 +2 走到目標旁邊，接一次近戰
+  - 瞄準（狙擊手）：這次啟動還沒移動才能用，之後不能移動，下一發射擊傷害加倍
+  - 治療（醫療兵）：相鄰的隊友回復 1d6+2，不超過上限，不能治療自己
+  - 標記（偵察兵）：射程內的敵人被標記到回合結束，全隊攻擊它時取得優勢
+
+**擲骰**：攻擊擲 d20 ≥ 門檻就命中，再擲傷害。
+
+- 目標站在森林或山地上，射擊方劣勢：擲兩次取低。近戰不受掩體影響
+- 目標被標記，攻擊方優勢：擲兩次取高
+- 兩者同時成立就互相抵銷
+
+**地形**：地圖 11 × 7，以中心點對稱。
+
+| 地形 | 移動花費 | 效果 |
+| --- | --- | --- |
+| 平原 | 1 | 無 |
+| 森林 | 2 | 掩體 |
+| 山地 | 3 | 掩體 |
+| 河流 | 不能走 | 不擋射擊 |
+
+**據點與勝負**：
+
+- 地圖上 3 個據點。每回合結束時，據點周圍（距離 ≤ 1）活著的隊員比較多的一方佔領，每個據點得 1 分，分數累加
+- 5 回合後總分高的一方獲勝，同分平手；一方全滅提前結束，另一方獲勝
+- 每回合由席位 0 先手，之後雙方輪流啟動；一方沒有可啟動的隊員時，另一方連續啟動
+
 ## 狀態同步
 
 開局時 server 送一次完整快照，之後只送「發生了什麼」的事件，client 用共用規則模組自己更新那份狀態。
@@ -38,7 +85,10 @@ Nov 10, 2026 · @Hankdd
 | 狀態變化 | Server 送什麼 | Client 自己算什麼 |
 | --- | --- | --- |
 | 移動 | `EV_MOVE` 角色、目標格 | 更新位置、扣 1 點行動點 |
-| 射擊 | `EV_SHOT` 骰子點數、是否命中、傷害 | 扣血、扣行動點、血量歸零就判定陣亡 |
+| 射擊、近戰 | `EV_ATTACK` 骰子點數、是否命中、傷害 | 扣血、扣行動點、血量歸零就判定陣亡 |
+| 衝鋒 | `EV_CHARGE` 目標格、骰子點數、傷害 | 更新位置、扣血、用掉整次啟動 |
+| 治療 | `EV_HEAL` 回復量 | 回血（不超過上限）、扣行動點 |
+| 瞄準、標記 | `EV_AIM`／`EV_MARK` | 記下狀態、扣行動點 |
 | 啟動結束 | 無（或 `EV_END_ACT`） | 換誰啟動、是否全員行動過 |
 | 回合結算 | `EV_ROUND` 結算後的分數 | 重設所有角色的行動狀態 |
 | 對局結束 | `GAME_OVER` 勝方、原因 | 無 |
@@ -55,19 +105,25 @@ Nov 10, 2026 · @Hankdd
 
 TCP 上的文字訊息，一行一則、以 `\n` 結尾、一行最長 512 bytes；格式是 `類型 參數1 參數2 …`，空白分隔。用 `nc` 就能手動測 server。
 
-**地圖不在網路上傳**：地形和據點位置寫在一個地圖檔，server 和 client 各有一份。快照只帶地圖編號，client 自己載入。地圖 8 × 6 格，`x` 0–7 由左到右，`y` 0–5 由上到下；席位 0 的隊員編號 0–3，席位 1 的是 4–7。
+**地圖不在網路上傳**：地形和據點位置寫在一個地圖檔，server 和 client 各有一份。快照只帶地圖編號，client 自己載入。地圖 11 × 7 格，`x` 0–10 由左到右，`y` 0–6 由上到下；席位 0 的隊員編號 0–3，席位 1 的是 4–7。
 
 **Client → Server**
 
 | 訊息 | 參數 | 何時可送 |
 | --- | --- | --- |
 | `HELLO` | `name` | 連線後第一則 |
+| `RECONNECT` | `player_id token` | 斷線後重新連上時，取代 `HELLO` 當第一則 |
 | `CREATE_ROOM` | 無 | 在大廳 |
 | `JOIN_ROOM` | `room_id` | 在大廳 |
 | `READY` | 無 | 房間等待中 |
 | `ACTIVATE` | `unit_id` | 輪到自己、沒有啟動中的隊員 |
 | `MOVE` | `unit_id x y` | 該隊員啟動中、行動點 ≥ 1 |
 | `SHOOT` | `unit_id target_id` | 該隊員啟動中、行動點 ≥ 1 |
+| `MELEE` | `unit_id target_id` | 同上，目標相鄰 |
+| `CHARGE` | `unit_id target_id x y` | 突擊兵、行動點 2、還沒移動；`x y` 是目標旁邊要站的格子 |
+| `AIM` | `unit_id` | 狙擊手、行動點 2、還沒移動 |
+| `HEAL` | `unit_id target_id` | 醫療兵、行動點 ≥ 1，目標是相鄰的隊友 |
+| `MARK` | `unit_id target_id` | 偵察兵、行動點 ≥ 1，目標在射程內 |
 | `END_ACTIVATION` | `unit_id` | 該隊員啟動中 |
 | `SYNC` | 無 | 對局中，懷疑不同步時 |
 | `LEAVE` | 無 | 任何時候；對局中視為投降 |
@@ -77,25 +133,39 @@ TCP 上的文字訊息，一行一則、以 `\n` 結尾、一行最長 512 bytes
 
 | 訊息 | 參數 | 意思 |
 | --- | --- | --- |
-| `WELCOME` | `player_id` | `HELLO` 成功，重連時帶這個 ID 回來 |
+| `WELCOME` | `player_id token` | `HELLO` 成功；token 是 8 個十六進位字元，重連時連同 ID 一起帶回來 |
 | `ROOM_JOINED` | `room_id seat` | 開房或加入成功 |
 | `PLAYER_JOINED` / `PLAYER_LEFT` | `name` / `name reason` | 對手進房／離開 |
+| `PLAYER_DISCONNECTED` | `name seconds` | 對手對局中斷線，席位保留幾秒 |
+| `PLAYER_BACK` | `name` | 對手重連回來 |
+| `TIMER` | `limit seconds` | 每次啟動的限時、這一次還剩幾秒；跟在每個 `SNAPSHOT` 後面 |
 | `SNAPSHOT` | 見下方 | 完整快照，只在開局、重連、`SYNC` 時送 |
 | `EV_ACTIVATE` | `seq unit_id` | 某隊員開始行動 |
 | `EV_MOVE` | `seq unit_id x y` | 某隊員移動 |
-| `EV_SHOT` | `seq attacker target roll need hit dmg` | 擲骰結果；扣血、陣亡由 client 自己算 |
+| `EV_ATTACK` | `seq attacker target SHOOT\|MELEE roll roll2 need hit dmg` | 攻擊結果；`roll2` 是優勢或劣勢時的第二顆，沒有就是 0；傷害已含瞄準加倍 |
+| `EV_CHARGE` | `seq attacker target x y roll roll2 need hit dmg` | 衝鋒：移動加近戰一次套用 |
+| `EV_HEAL` | `seq unit target amount` | 治療回復量 |
+| `EV_AIM` | `seq unit` | 狙擊手瞄準 |
+| `EV_MARK` | `seq unit target` | 偵察兵標記 |
 | `EV_END_ACT` | `seq unit_id` | 某隊員提前結束行動 |
+| `EV_TIMEOUT` | `seq unit_id` | 時間到，這名隊員的行動直接結束（還沒選人時，輪到的一方第一名可以啟動的隊員算行動過） |
 | `EV_ROUND` | `seq round score0 score1` | 回合結算；正式版再加狀態雜湊值 |
 | `GAME_OVER` | `seq winner_seat reason` | `wipeout`、`rounds`、`surrender` 或 `disconnect` |
 | `ERR` | `code message` | 指令被拒絕，狀態沒有改變 |
 | `PONG` | 無 | 回應 `PING` |
 
 ```
-SNAPSHOT <seq> <map_id> <round> <turn_seat> <active_unit|-1> <ap> <score0> <score1> <unit> <unit> ...
-unit = <id>,<owner_seat>,<type>,<x>,<y>,<hp>,<done 0|1>
+SNAPSHOT <seq> <map_id> <round> <turn_seat> <active_unit|-1> <ap> <moved> <aimed> <score0> <score1> <unit> <unit> ...
+unit = <id>,<owner_seat>,<type>,<x>,<y>,<hp>,<done 0|1>,<marked 0|1>
 ```
 
 錯誤代碼：`PARSE`、`BAD_STATE`、`NOT_YOUR_TURN`、`NO_AP`、`OUT_OF_RANGE`、`BLOCKED`、`BAD_TARGET`、`ALREADY_DONE`、`NO_SUCH_ROOM`、`ROOM_FULL`。正常的 client 在本地就擋掉這些情況，收到 `ERR` 代表兩邊不同步，應該送 `SYNC`。
+
+**回合計時**：每次輪到一方，從選隊員到這名隊員行動結束限時 45 秒（server 用 `-T` 調）。計時在「一次啟動結束」時重設，這個時間點 server 和 client 都知道，所以 client 自己倒數就好；只有拿到快照時（開戰、`SYNC`、重連）需要 `TIMER` 對時。逾時由 server 的計時 thread 送 `EV_TIMEOUT`。
+
+**斷線重連**：對局中斷線不會馬上判負，server 保留席位 30 秒（`-g` 調），對手收到 `PLAYER_DISCONNECTED`。斷線的 client 每秒試著重連，連上後送 `RECONNECT id token`，server 接回席位，依序送 `WELCOME`、`ROOM_JOINED`、`PLAYER_JOINED`、`SNAPSHOT`、`TIMER`，對手收到 `PLAYER_BACK`；超過時限才送 `PLAYER_LEFT … disconnect` 和 `GAME_OVER … disconnect`。主動 `LEAVE` 仍然立刻算投降。舊連線還沒被判定斷線就收到同一組 ID 的 `RECONNECT` 時，server 先把舊連線踢掉，回 `ERR BAD_STATE retry`，client 一秒後再試。
+
+衝鋒用一則 `EV_CHARGE`，而不是拆成 `EV_MOVE` 加 `EV_ATTACK`：拆開的話，client 套用完第一則時狀態會停在「已移動、剩 1 點」，玩家這時操作就會送出不合法的指令。
 
 ## 執行緒與並行
 
@@ -178,10 +248,10 @@ PoC 的目標：11/17 前，兩個 client 透過 server 打完一場只有移動
 
 ## 待決事項
 
-- [ ] raylib 可不可以用？規定只點名 SFML、wxWidgets，要先問老師或助教
-- [ ] 格子距離怎麼算：只算上下左右，還是斜走也算一格
-- [ ] `MOVE` 只帶目的地，還是帶完整路徑？加入地形後，路徑會影響移動花費
-- [ ] 各兵種的數值與命中公式：PoC 先用佔位數字，放在資料檔裡方便調
-- [ ] 先手怎麼決定：固定席位 0，還是每回合由 server 擲骰
-- [ ] 斷線等待多久判負（正式版重連用）：建議 30 秒
+- [x] raylib 可不可以用？可以：規格寫明圖形可以用其他 library，只有通訊與 select／thread 必須自己用 C 寫
+- [x] 格子距離怎麼算：只算上下左右（曼哈頓距離）
+- [x] `MOVE` 只帶目的地，PoC 每次只走 1 格、花 1 點；加入地形後再看要不要帶路徑
+- [x] 各兵種的數值與命中公式：PoC 寫死在 `common/game.c` 的 `UNIT_STATS`（突擊 血10／射程3／傷害3，狙擊 血6／射程6／傷害4），擲 d20 ≥ 6 + 每格加成 就命中；正式版再搬到資料檔
+- [x] 先手怎麼決定：每回合固定席位 0 先手
+- [x] 斷線等待多久判負：30 秒（server 的 `-g` 可以調）
 - [ ] 報告（佔專題 20%）的繳交日期與格式還沒確認

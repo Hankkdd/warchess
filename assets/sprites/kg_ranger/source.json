@@ -1,0 +1,11 @@
+{
+  "character_id": "7d54530e-b276-43b5-8b51-75daaf1cf449",
+  "description": "a crusader scout ranger, dark hooded cloak over light steel armor, bright magenta tabard with a black cross, a dagger in each hand, crossbelt with throwing knives, agile crouching pose, battle-worn gritty crusader knight style, dark steel and silver armor with gold accents",
+  "size": 64,
+  "view": "low top-down",
+  "seed": null,
+  "proportions": {
+    "type": "preset",
+    "name": "heroic"
+  }
+}
