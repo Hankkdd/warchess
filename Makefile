@@ -151,6 +151,19 @@ web/warchess.js: $(WEB_SRC) $(wildcard common/*.h client/*.h) maps/map01.txt $(w
 	    -Icommon -Iclient -I$(LOCAL_RAYLIB) $(WEB_SRC) $(RAYLIB_WEB) -o $@ \
 	    -sUSE_GLFW=3 -sASYNCIFY -sALLOW_MEMORY_GROWTH=1 -lwebsocket.js --preload-file $(WEB_ASSETS)@/
 
+# ---- demo 用的打包：git 追蹤的原始碼 + 編好的網頁版，輸出 build/warchess-demo.tar.gz ----
+# 教室 LAN 連不到外網，不能 git clone、也沒有 emsdk，所以網頁版要先在這裡編好一起帶過去。
+# 只包已 commit 的內容；raylib（third_party/）不包，教室電腦用網頁版和文字版就好。
+DIST := $(BUILD)/warchess-demo.tar.gz
+
+.PHONY: dist
+dist: web/warchess.js
+	@mkdir -p $(BUILD)
+	git archive --format=tar --prefix=warchess/ -o $(BUILD)/warchess-demo.tar HEAD
+	tar --transform 's,^,warchess/,' -rf $(BUILD)/warchess-demo.tar web/warchess.js web/warchess.wasm web/warchess.data
+	gzip -f $(BUILD)/warchess-demo.tar
+	@echo "已產生 $(DIST)（$$(du -h $(DIST) | cut -f1)），步驟見 docs/demo.md"
+
 clean:
 	rm -rf $(BUILD) $(BIN)
 

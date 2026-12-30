@@ -12,6 +12,17 @@ static long long clock_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* 大廳的房間列表跟上次一樣（只比有用到的前 room_n 筆） */
+static int rooms_same(const Session *s, const SrvMsg *m)
+{
+    if (s->room_n != m->room_n)
+        return 0;
+    for (int i = 0; i < m->room_n; i++)
+        if (s->room_ids[i] != m->room_ids[i] || strcmp(s->room_host[i], m->room_host[i]) != 0)
+            return 0;
+    return 1;
+}
+
 static void set_status(Session *s, const char *fmt, ...)
 {
     va_list ap;
@@ -439,8 +450,11 @@ void session_handle_line(Session *s, const char *line)
             session_sync(s);
         break;
     case SM_PONG:
-        break;
+        return; /* 心跳回應不算畫面有變，不然文字介面每 3 秒會重印一次狀態 */
     case SM_ROOMS:
+        /* 大廳每 2 秒問一次；列表沒變就不算畫面有變 */
+        if (rooms_same(s, &m))
+            return;
         s->room_n = m.room_n;
         memcpy(s->room_ids, m.room_ids, sizeof(s->room_ids));
         memcpy(s->room_host, m.room_host, sizeof(s->room_host));
